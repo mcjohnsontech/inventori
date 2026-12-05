@@ -25,12 +25,31 @@ services:
           property: connectionString
       - key: APP_PUBLIC_URL
         value: https://dayari-inventory-staging.vercel.app
+      # Owner decision 27 Nov 2026: staging sends real email (welcome emails and
+      # invitations) using the production mail-server settings and sender.
       - key: INVITATION_TRANSPORT
-        value: disabled
+        value: smtp
       - key: INVITATION_LIVE_ENABLED
-        value: '0'
+        value: '1'
       - key: INVITATION_WORKER
-        value: '0'
+        value: '1'
+      - key: SMTP_SENDER_VERIFIED
+        value: '1'
+      - key: STAGING_EMAIL_APPROVED
+        value: '1'
+      - key: SMTP_PORT
+        value: '587'
+      # Secrets: entered in the Render dashboard, never committed.
+      - key: SMTP_HOST
+        sync: false
+      - key: SMTP_USER
+        sync: false
+      - key: SMTP_PASSWORD
+        sync: false
+      - key: SMTP_FROM_ADDRESS
+        sync: false
+      - key: INVITATION_ENCRYPTION_KEY
+        sync: false
 
 # Temporary staging only. Free Render PostgreSQL expires after 30 days.
 # Never apply this Blueprint to production or import operational stock into it.
