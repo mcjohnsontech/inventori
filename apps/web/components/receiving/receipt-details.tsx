@@ -102,7 +102,7 @@ export function ReceiptDetails({
                 ) : (
                   <p className="font-medium text-ink">{line.productName} · {line.variantName}</p>
                 )}
-                <CodesOnly><Code tone="muted" className="block text-xs">{line.fullCode}</Code></CodesOnly>
+                <CodesOnly><Code tone="muted" className="block text-xs">{line.fullCode}{line.lotCode ? ` · Lot ${line.lotCode}` : ''}</Code></CodesOnly>
                 {line.damageReason ? <p className="mt-0.5 text-xs text-damaged">{line.damageReason}</p> : null}
               </div>
               <div className="flex flex-wrap items-center gap-2 text-sm">
