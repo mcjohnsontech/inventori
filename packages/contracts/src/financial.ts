@@ -6,9 +6,15 @@ export function toKobo(value:string):bigint {const negative=value.startsWith('-'
 export function fromKobo(value:bigint):string {const sign=value<0n?'-':'';const n=value<0n?-value:value;return `${sign}${n/100n}.${String(n%100n).padStart(2,'0')}`;}
 // Variant's own price (an override of the product price). amount null removes the override,
 // so the variant follows its product price again (owner decision 26 Nov 2026).
-export const sellingPriceSchema=z.object({variantId:z.uuid(),amount:moneySchema.nullable(),currency:z.literal('NGN'),reason:z.string().trim().min(10).max(2000),previousPriceId:z.uuid().nullable(),confirmed:z.literal(true)}).strict().refine(v=>v.amount!==null||v.previousPriceId!==null,'There is no option price to remove');
+// Owner decision 4 Dec 2026: a first price needs no reason ("Initial selling price" is recorded);
+// changing or removing a price still needs one of at least 10 characters.
+const priceReason=z.string().trim().max(2000).default('');
+const reasonRule=(v:{reason:string;previousPriceId:string|null})=>v.reason.length===0?v.previousPriceId===null:v.reason.length>=10;
+const reasonMessage='Give a reason of at least 10 characters for changing a price';
+const initialReason=<T extends {reason:string}>(v:T):T=>({...v,reason:v.reason||'Initial selling price'});
+export const sellingPriceSchema=z.object({variantId:z.uuid(),amount:moneySchema.nullable(),currency:z.literal('NGN'),reason:priceReason,previousPriceId:z.uuid().nullable(),confirmed:z.literal(true)}).strict().refine(v=>v.amount!==null||v.previousPriceId!==null,'There is no option price to remove').refine(reasonRule,reasonMessage).transform(initialReason);
 // One selling price per product covers all its variants unless a variant has its own price.
-export const productPriceSchema=z.object({productId:z.uuid(),amount:moneySchema,currency:z.literal('NGN'),reason:z.string().trim().min(10).max(2000),previousPriceId:z.uuid().nullable(),confirmed:z.literal(true)}).strict();
+export const productPriceSchema=z.object({productId:z.uuid(),amount:moneySchema,currency:z.literal('NGN'),reason:priceReason,previousPriceId:z.uuid().nullable(),confirmed:z.literal(true)}).strict().refine(reasonRule,reasonMessage).transform(initialReason);
 // Admin adds the purchase cost for a delivery line received without one (owner decision 26 Nov 2026).
 export const purchaseCostEntrySchema=z.object({receiptLineId:z.uuid(),amount:moneySchema,currency:z.literal('NGN'),zeroReason:z.string().trim().max(2000).default('')}).strict().refine(v=>toKobo(v.amount)!==0n||v.zeroReason.length>=10,'Explain a genuine zero-cost acquisition in at least 10 characters');
 export const missingCostsQuerySchema=z.object({page:z.coerce.number().int().min(1).max(100000).default(1)}).strict();

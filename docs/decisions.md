@@ -331,3 +331,13 @@ As built (development only, 27 Nov 2026):
 - `POST /admin/users` responses add `welcomeEmail: 'sent' | 'failed' | 'off'`; the Staff page tells the Admin which happened, so a failed or disabled email can be handed over privately.
 - Uses the existing verified SMTP transport (STARTTLS, verified sender, sign-in link pinned to `APP_PUBLIC_URL`). No migration.
 - Operational note: the Heroku app named `dayari-inventory-staging-api` is configured as production (`DAYARI_DEPLOYMENT=production`, serving infentri.dayari.ng). Staging is Render + Vercel on the `staging` branch.
+
+## 4 December 2026 — Deliveries, receipt drawer and selling-price onboarding (CONFIRMED)
+Owner feedback, 4 Dec 2026 (screenshots of Receive delivery review, label inspector, selling-price drawer, receipt drawer and Deliveries):
+1. CONFIRMED: an unset selling price is set during product onboarding (Admin only), not edited afterwards. A first price needs only the amount; the API records "Initial selling price" as its reason (the database still requires a reason). Changing or removing a price still needs a reason of at least 10 characters.
+2. CONFIRMED: price screens show the current price with a button; the form opens only when asked for.
+3. CONFIRMED: the receipt drawer is one compact view. The top carries the summary (usable, damaged, cost price, selling price; money for Admins only) and a Print menu (all products or one product). Printing is a tab in the drawer; the delivery record, delivered-lines table and batch-balance panels are removed. Item codes moved to a tab.
+4. CONFIRMED: the Receive delivery review shows one notice for products without a purchase cost instead of one alert per line; label inspector explanatory text is removed except the page-edge warning.
+5. As built: the drawer's Print tab uses individual item labels (consistent with the 24 Nov decision that item labels are the normal way to label stock). Per-product printing uses `GET /unit-label-options/delivery?receiptId=…&receiptLineId=…`. Shared batch labels remain on Print labels → "Print shared batch labels (advanced)". Receipts without item identities still print batch labels from the drawer.
+6. As built: "Needing a cost" on Deliveries shows one row per delivery with one form for all its products; each cost is still saved and confirmed per line, append-only and idempotent.
+No migration. Receipt responses add `lines[].variantId` (from the existing line snapshot).

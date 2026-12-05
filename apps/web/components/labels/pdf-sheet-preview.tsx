@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { planLabelSheets, type LabelJob, type SheetStart } from '@dayari/contracts';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 import { notifyAuthFailure } from '../../lib/api';
-import { Badge, Button, Code, ErrorNotice, Footnote } from '../ui';
+import { Badge, Button, Code, ErrorNotice } from '../ui';
 type Artifact = { url: string; artifactHash: string };
 export function PdfSheetPreview({
   job,
@@ -257,23 +257,11 @@ export function PdfSheetPreview({
               </p>
             </>
           )}
-          {rendered === page + 1 && (
-            <ul className="space-y-1 text-xs leading-5">
-              <li>✓ Preview and inspector use the generated PDF.</li>
-              <li>✓ Full supplier code and batch passed renderer fit checks.</li>
-              <li>QR sizing is checked; confirm scans on physical output.</li>
-              {placement.edgeLabels > 0 && (
-                <li className="text-damaged">
-                  ⚠ {placement.edgeLabels} labels across this PDF part approach a page edge.
-                </li>
-              )}
-            </ul>
+          {rendered === page + 1 && placement.edgeLabels > 0 && (
+            <p className="text-xs leading-5 text-damaged">
+              {placement.edgeLabels} {placement.edgeLabels === 1 ? 'label is' : 'labels are'} close to the page edge. Print an alignment test first.
+            </p>
           )}
-          <Footnote>
-            Screen millimetres depend on display calibration. Print at actual size / 100%. Printer
-            margins and adhesive alignment still need a physical trial. Long descriptions may be
-            shortened on the label; full details appear above.
-          </Footnote>
         </div>
       </div>
     </div>

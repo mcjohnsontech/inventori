@@ -21,48 +21,57 @@ export function FinancialSummary({productId,lotId,revision=0}:{productId?:string
  void revision;
  return <Panel title={lotId?'Stock valuation':'Stock value'} action={lotId?<Button variant="secondary" size="compact" onClick={read.refresh}>Refresh valuation</Button>:undefined}>{read.loading?<DetailSkeleton/>:read.error?<ErrorNotice message={read.error} onRetry={read.refresh}/>:read.data?<><Metrics value={read.data.summary}/><p className="mt-1 text-xs text-grey-3">As of {formatDateTime(read.data.asOf)}.</p>{lotId?read.data.lots.map(l=><p key={l.lotId} className="mt-3 text-sm">Cost per item: {money(l.unitCost)}{l.costEnteredLater?' (added after delivery)':''}. {l.zeroReason} Selling price: {money(l.sellingPrice)}{l.priceSource==='VARIANT'?' (this option’s own price)':l.priceSource==='PRODUCT'?' (product price)':''}.</p>):null}</>:null}</Panel>;
 }
-/** Review-then-confirm price change with a reason; idempotent retry via a remembered key. */
-function PriceForm({label,current,path,buildBody,storageKey,removal,onSaved,onCancel}:{label:string;current:string|null;path:string;buildBody:(amount:string,reason:string)=>object;storageKey:string;removal?:boolean;onSaved:()=>void;onCancel?:()=>void}){
+/**
+ * Review-then-confirm price form; idempotent retry via a remembered key.
+ * Owner decision 4 Dec 2026: a first price needs only the amount; changing or removing needs a reason.
+ */
+function PriceForm({label,current,first,path,buildBody,storageKey,removal,onSaved,onCancel}:{label:string;current:string|null;first:boolean;path:string;buildBody:(amount:string,reason:string)=>object;storageKey:string;removal?:boolean;onSaved:()=>void;onCancel?:()=>void}){
  const [amount,setAmount]=useState(''),[reason,setReason]=useState(''),[review,setReview]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState('');const lock=useRef(false);
- const valid=(removal||/^(0|[1-9]\d{0,13})(\.\d{1,2})?$/.test(amount))&&reason.trim().length>=10;
+ const needsReason=!first||Boolean(removal);
+ const valid=(removal||/^(0|[1-9]\d{0,13})(\.\d{1,2})?$/.test(amount))&&(!needsReason||reason.trim().length>=10);
  async function save(){if(lock.current)return;lock.current=true;setBusy(true);setError('');try{
-  const fingerprint=JSON.stringify(buildBody(amount,reason.trim())),prior=JSON.parse(sessionStorage.getItem(storageKey)??'null'),key=prior?.fingerprint===fingerprint?prior.key:crypto.randomUUID();sessionStorage.setItem(storageKey,JSON.stringify({key,fingerprint}));
+  const fingerprint=JSON.stringify(buildBody(amount,needsReason?reason.trim():'')),prior=JSON.parse(sessionStorage.getItem(storageKey)??'null'),key=prior?.fingerprint===fingerprint?prior.key:crypto.randomUUID();sessionStorage.setItem(storageKey,JSON.stringify({key,fingerprint}));
   await api(path,{method:'POST',headers:{'Idempotency-Key':key},body:fingerprint});sessionStorage.removeItem(storageKey);setAmount('');setReason('');setReview(false);onSaved();
  }catch(e){setError(e instanceof Error?e.message:'The price could not be saved. Try again.');}finally{setBusy(false);lock.current=false;}}
- if(review)return <div className="space-y-3">{error?<ErrorNotice message={error}/>:null}<p>{removal?<>Remove this option’s own price of <strong>{money(current)}</strong>? It will use the product price again.</>:<>Change {label.toLowerCase()} from {money(current)} to <strong>{money(amount)}</strong> per item?</>}</p><p className="break-words text-sm">Reason: {reason}</p><p className="text-xs text-grey-2">Past deliveries, earlier prices and end-of-day reports stay as they were.</p><div className="flex flex-wrap gap-2"><Button disabled={busy} onClick={save}>{busy?'Saving…':removal?'Confirm removal':'Confirm selling price'}</Button><Button variant="secondary" disabled={busy} onClick={()=>setReview(false)}>Back</Button></div></div>;
- return <form className="space-y-3" onSubmit={event=>{event.preventDefault();if(valid){setError('');setReview(true);}else setError(removal?'Give a reason of at least 10 characters.':'Enter a price like 2500 or 2500.50, and a reason of at least 10 characters.');}}>
+ if(review)return <div className="space-y-3 rounded-lg bg-surface-muted p-4">{error?<ErrorNotice message={error}/>:null}<p>{removal?<>Remove this option’s own price of <strong>{money(current)}</strong>? It will use the product price again.</>:first?<>Set {label.toLowerCase()} to <strong>{money(amount)}</strong> per item?</>:<>Change {label.toLowerCase()} from {money(current)} to <strong>{money(amount)}</strong> per item?</>}</p>{needsReason?<p className="break-words text-sm">Reason: {reason}</p>:null}<div className="flex flex-wrap gap-2"><Button disabled={busy} onClick={save}>{busy?'Saving…':removal?'Confirm removal':'Confirm selling price'}</Button><Button variant="secondary" disabled={busy} onClick={()=>setReview(false)}>Back</Button></div></div>;
+ return <form className="space-y-3 rounded-lg bg-surface-muted p-4" onSubmit={event=>{event.preventDefault();if(valid){setError('');setReview(true);}else setError(removal?'Give a reason of at least 10 characters.':needsReason?'Enter a price like 2500 or 2500.50, and a reason of at least 10 characters.':'Enter a price like 2500 or 2500.50.');}}>
   {error?<ErrorNotice message={error}/>:null}
-  {removal?null:<Field label={`${label} (NGN)`}>{id=><Input id={id} required inputMode="decimal" value={amount} onChange={e=>setAmount(e.target.value)}/>}</Field>}
-  <Field label={`Reason for ${removal?'removing':'changing'} ${label.toLowerCase()}`} hint="At least 10 characters. Kept with the price history.">{id=><Textarea id={id} required minLength={10} maxLength={2000} value={reason} onChange={e=>setReason(e.target.value)}/>}</Field>
-  <div className="flex flex-wrap gap-2"><Button type="submit">{removal?'Review removal':'Review selling price'}</Button>{onCancel?<Button variant="secondary" onClick={onCancel}>Cancel</Button>:null}</div>
+  {removal?null:<Field label={first?`${label} (NGN)`:`New ${label.toLowerCase()} (NGN)`}>{id=><Input id={id} required inputMode="decimal" value={amount} onChange={e=>setAmount(e.target.value)}/>}</Field>}
+  {needsReason?<Field label={`Reason for ${removal?'removing':'changing'} the price`} hint="At least 10 characters.">{id=><Textarea id={id} required minLength={10} maxLength={2000} rows={2} value={reason} onChange={e=>setReason(e.target.value)}/>}</Field>:null}
+  <div className="flex flex-wrap gap-2"><Button type="submit">{removal?'Review removal':first?'Review price':'Review new price'}</Button>{onCancel?<Button variant="secondary" onClick={onCancel}>Cancel</Button>:null}</div>
  </form>;
 }
 /**
  * Owner decisions 26 Nov 2026: one selling price per product covers all its options. An
  * option may have its own price, which stays until an Admin removes it.
+ * 4 Dec 2026: prices show as values with a button; the form opens only when asked for.
  */
 export function ProductPricing({product,role}:{product:{id:string;name?:string;variants:{id:string;name:string}[]};role:Role}){
  const prices=useApiRead<ProductPrices>(`financial/products/${product.id}/prices`),history=useApiRead<FinancialReport>(`financial/report?productId=${product.id}`);
- const [editing,setEditing]=useState<{variantId:string;mode:'set'|'remove'}|null>(null);
+ const [editing,setEditing]=useState<{target:'product'|string;mode:'set'|'remove'}|null>(null);
  const canWrite=can(role,'SELLING_PRICE_WRITE');
  const refresh=()=>{setEditing(null);prices.refresh();history.refresh();};
  const data=prices.data;
- return <Panel title="Selling price" action={<Button variant="secondary" onClick={refresh}>Refresh prices</Button>}>{prices.loading?<DetailSkeleton/>:prices.error?<ErrorNotice message={prices.error} onRetry={prices.refresh}/>:data?<div className="space-y-5">
-  <section aria-label="Product selling price" className="space-y-3 rounded-xl border border-black/10 p-4">
-   <h3 className="font-semibold">Product price</h3>
-   <p className="text-sm">{data.productPrice?<>Every option sells for <strong>{money(data.productPrice.amount)}</strong> unless it has its own price.</>:'No product price yet. Options without their own price have no selling price.'}</p>
-   {canWrite?<PriceForm key={data.productPrice?.id??'none'} label="Product price" current={data.productPrice?.amount??null} path="financial/product-prices" storageKey={`dayari_product_price_${product.id}`} buildBody={(amount,reason)=>({productId:product.id,amount,currency:'NGN',reason,previousPriceId:data.productPrice?.id??null,confirmed:true})} onSaved={refresh}/>:null}
+ if(prices.loading)return <DetailSkeleton/>;
+ if(prices.error)return <ErrorNotice message={prices.error} onRetry={prices.refresh}/>;
+ if(!data)return null;
+ const productPrice=data.productPrice;
+ return <div className="space-y-4">
+  <section aria-label="Product selling price" className="space-y-3">
+   <div className="flex flex-wrap items-center justify-between gap-3"><div><p className="text-xs text-grey-2">Product price · all options</p><p className="text-xl font-semibold text-ink">{productPrice?money(productPrice.amount):<span className="text-base font-medium text-grey-2">Not set yet</span>}</p></div>
+    {canWrite&&editing?.target!=='product'?<Button variant={productPrice?'secondary':'primary'} size="compact" onClick={()=>setEditing({target:'product',mode:'set'})}>{productPrice?'Change price':'Set price'}</Button>:null}</div>
+   {canWrite&&editing?.target==='product'?<PriceForm key={productPrice?.id??'none'} label="Product price" first={!productPrice} current={productPrice?.amount??null} path="financial/product-prices" storageKey={`dayari_product_price_${product.id}`} buildBody={(amount,reason)=>({productId:product.id,amount,currency:'NGN',reason,previousPriceId:productPrice?.id??null,confirmed:true})} onSaved={refresh} onCancel={()=>setEditing(null)}/>:null}
   </section>
-  <section aria-label="Option prices" className="space-y-2">
-   <h3 className="font-semibold">Options</h3>
-   <ul className="divide-y divide-black/[0.06] rounded-xl border border-black/10">{data.variants.map(v=><li key={v.variantId} className="space-y-3 p-4">
-    <div className="flex flex-wrap items-center justify-between gap-3"><div className="min-w-0"><p className="font-medium">{v.name}</p><p className="text-sm text-grey-2">{v.ownPrice!==null?<>Own price: <strong className="text-ink">{money(v.ownPrice)}</strong></>:<>Uses product price{v.effectivePrice!==null?<>: {money(v.effectivePrice)}</>:''}</>}</p></div>
-     {canWrite&&editing?.variantId!==v.variantId?<div className="flex flex-wrap gap-2"><Button variant="secondary" size="compact" onClick={()=>setEditing({variantId:v.variantId,mode:'set'})}>{v.ownPrice!==null?'Change own price':'Set own price'}</Button>{v.ownPrice!==null?<Button variant="ghost" size="compact" onClick={()=>setEditing({variantId:v.variantId,mode:'remove'})}>Remove own price</Button>:null}</div>:null}</div>
-    {canWrite&&editing?.variantId===v.variantId?<PriceForm label={`Own price for ${v.name}`} current={v.ownPrice} removal={editing.mode==='remove'} path="financial/selling-prices" storageKey={`dayari_price_${v.variantId}_${editing.mode}`} buildBody={(amount,reason)=>({variantId:v.variantId,amount:editing.mode==='remove'?null:amount,currency:'NGN',reason,previousPriceId:v.latestRowId,confirmed:true})} onSaved={refresh} onCancel={()=>setEditing(null)}/>:null}
+  {data.variants.length?<section aria-label="Option prices" className="space-y-1 border-t border-black/[0.06] pt-3">
+   <p className="text-xs text-grey-2">Options use the product price unless they have their own.</p>
+   <ul className="divide-y divide-black/[0.06]">{data.variants.map(v=><li key={v.variantId} className="space-y-2 py-2.5">
+    <div className="flex flex-wrap items-center justify-between gap-3"><p className="min-w-0 text-sm"><span className="font-medium">{v.name}</span> · <span className="text-grey-2">{v.ownPrice!==null?<>own price <strong className="text-ink">{money(v.ownPrice)}</strong></>:v.effectivePrice!==null?<>{money(v.effectivePrice)}</>:'no price'}</span></p>
+     {canWrite&&editing?.target!==v.variantId?<div className="flex flex-wrap gap-1"><Button variant="ghost" size="compact" onClick={()=>setEditing({target:v.variantId,mode:'set'})}>{v.ownPrice!==null?'Change own price':'Set own price'}</Button>{v.ownPrice!==null?<Button variant="ghost" size="compact" onClick={()=>setEditing({target:v.variantId,mode:'remove'})}>Remove own price</Button>:null}</div>:null}</div>
+    {canWrite&&editing?.target===v.variantId?<PriceForm label={`Own price for ${v.name}`} first={v.latestRowId===null} current={v.ownPrice} removal={editing.mode==='remove'} path="financial/selling-prices" storageKey={`dayari_price_${v.variantId}_${editing.mode}`} buildBody={(amount,reason)=>({variantId:v.variantId,amount:editing.mode==='remove'?null:amount,currency:'NGN',reason,previousPriceId:v.latestRowId,confirmed:true})} onSaved={refresh} onCancel={()=>setEditing(null)}/>:null}
    </li>)}</ul>
-  </section>
-  <Disclosure summary="Selling-price history">{history.loading?<DetailSkeleton rows={2}/>:history.error?<ErrorNotice message={history.error} onRetry={history.refresh}/>:<PriceHistory rows={history.data?.priceHistory??[]}/>}</Disclosure>
- </div>:null}</Panel>;
+  </section>:null}
+  <Disclosure summary="Price history">{history.loading?<DetailSkeleton rows={2}/>:history.error?<ErrorNotice message={history.error} onRetry={history.refresh}/>:<PriceHistory rows={history.data?.priceHistory??[]}/>}</Disclosure>
+ </div>;
 }
 function priceLabel(r:PricePoint){return r.scope==='PRODUCT'?'All options (product price)':r.variantName??'';}
 function PriceHistory({rows}:{rows:PricePoint[]}){return <PagedItems items={rows}>{items=><DataTable label="Selling-price history" mobileStack rows={[...items]} rowKey={r=>r.id} emptyMessage="No selling prices recorded" columns={[{key:'variant',label:'Applies to',cell:r=><>{r.productName} / {priceLabel(r)}</>},{key:'amount',label:'Selling price',cell:r=>r.amount===null?'Own price removed':money(r.amount)},{key:'date',label:'Recorded',cell:r=>formatDateTime(r.recordedAt)},{key:'reason',label:'Details',cell:r=><>{r.reason} / {r.actorName}</>}]}/>}</PagedItems>;}

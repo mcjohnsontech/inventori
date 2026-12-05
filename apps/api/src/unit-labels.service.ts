@@ -39,13 +39,15 @@ export class UnitLabelsService {
  }
  /** Every item of one delivery that has no label yet (up to one print job), for "print this delivery". */
  async deliveryUnits(user:User,input:unknown){
-  await this.allow(user);const {receiptId}=parse(z.object({receiptId:z.uuid()}).strict(),input);
+  await this.allow(user);const {receiptId,receiptLineId}=parse(z.object({receiptId:z.uuid(),receiptLineId:z.uuid().optional()}).strict(),input);
+  // Optional: one delivered product (receipt line) only, for "print per product".
+  const line=receiptLineId?Prisma.sql`AND r.id=${receiptLineId}::uuid`:Prisma.empty;
   return this.db.$transaction(async tx=>{
    const [receipt]=await tx.$queryRaw<{batchCode:string}[]>`SELECT b."publicCode" AS "batchCode" FROM "Receipt" r JOIN "DeliveryBatch" b ON b.id=r."batchId" WHERE r.id=${receiptId}::uuid AND b."originId"=${this.originId}::uuid`;
    if(!receipt)throw new NotFoundException('Delivery not found');
-   const [count]=await tx.$queryRaw<{units:number;unlabelled:number}[]>`SELECT count(*)::int AS units,count(*) FILTER (WHERE c."unitId" IS NULL)::int AS unlabelled FROM "StockUnit" u JOIN "ReceiptLine" r ON r.id=u."receiptLineId" LEFT JOIN "UnitLabelClaim" c ON c."unitId"=u.id WHERE r."receiptId"=${receiptId}::uuid AND u."originId"=${this.originId}::uuid`;
-   const rows=await tx.$queryRaw<{id:string}[]>`SELECT u.id FROM "StockUnit" u JOIN "ReceiptLine" r ON r.id=u."receiptLineId" LEFT JOIN "UnitLabelClaim" c ON c."unitId"=u.id WHERE r."receiptId"=${receiptId}::uuid AND u."originId"=${this.originId}::uuid AND c."unitId" IS NULL ORDER BY r."lineNumber",u."unitCode" LIMIT 500`;
-   return {receiptId,batchCode:receipt.batchCode,units:count!.units,unlabelled:count!.unlabelled,unitIds:rows.map(row=>row.id)};
+   const [count]=await tx.$queryRaw<{units:number;unlabelled:number}[]>`SELECT count(*)::int AS units,count(*) FILTER (WHERE c."unitId" IS NULL)::int AS unlabelled FROM "StockUnit" u JOIN "ReceiptLine" r ON r.id=u."receiptLineId" LEFT JOIN "UnitLabelClaim" c ON c."unitId"=u.id WHERE r."receiptId"=${receiptId}::uuid AND u."originId"=${this.originId}::uuid ${line}`;
+   const rows=await tx.$queryRaw<{id:string}[]>`SELECT u.id FROM "StockUnit" u JOIN "ReceiptLine" r ON r.id=u."receiptLineId" LEFT JOIN "UnitLabelClaim" c ON c."unitId"=u.id WHERE r."receiptId"=${receiptId}::uuid AND u."originId"=${this.originId}::uuid ${line} AND c."unitId" IS NULL ORDER BY r."lineNumber",u."unitCode" LIMIT 500`;
+   return {receiptId,receiptLineId:receiptLineId??null,batchCode:receipt.batchCode,units:count!.units,unlabelled:count!.unlabelled,unitIds:rows.map(row=>row.id)};
   },{isolationLevel:Prisma.TransactionIsolationLevel.RepeatableRead});
  }
  async readJob(tx:Tx,id:string):Promise<UnitLabelJob>{

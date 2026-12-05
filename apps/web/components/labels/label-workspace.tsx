@@ -584,10 +584,7 @@ export function LabelWorkspace({
               )}
             </Stack>
             <div className="min-w-0 xl:sticky xl:top-24">
-              <Panel
-                title="3. Preview & inspect"
-                description="Rendered from the same generated PDF used for printing."
-              >
+              <Panel title="3. Preview">
                 {job && validPart ? (
                   <PdfSheetPreview
                     job={job}

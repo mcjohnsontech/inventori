@@ -99,7 +99,7 @@ export function ReceivingWorkspace({
         ) : null}
 
         {receipt ? (
-          <ReceiptDetails key={receipt.id} receipt={receipt} onStock={onInventory} onUnitLabels={onUnitLabels} />
+          <ReceiptDetails key={receipt.id} receipt={receipt} onStock={onInventory} />
         ) : null}
       </div>
 

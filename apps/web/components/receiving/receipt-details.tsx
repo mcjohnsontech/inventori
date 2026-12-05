@@ -1,185 +1,198 @@
 'use client';
-import { money } from '../financial';
-import { PagedItems } from '../ui/paged-items';
-import { useState } from 'react';
-import type { AcceptedReceipt, OperationalStock } from '@dayari/contracts';
+import { ArrowDown01Icon, PrinterIcon } from '@hugeicons/core-free-icons';
+import { useEffect, useRef, useState } from 'react';
+import type { AcceptedReceipt, ProductPrices } from '@dayari/contracts';
 
-import { useApiRead } from '../../lib/api';
-import { formatDate, formatDateTime } from '../../lib/format';
-import {
-  Badge,
-  Button,
-  Code,
-  type Column,
-  CopyButton,
-  DataTable,
-  DetailSkeleton,
-  Disclosure,
-  ErrorNotice,
-  Footnote,
-  LinkButton,
-  Panel,
-  Stack,
-} from '../ui';
+import { api } from '../../lib/api';
+import { formatDate, plural } from '../../lib/format';
+import { CodesOnly, useCanSeeMoney } from '../../lib/role';
+import { money } from '../financial';
 import { LabelWorkspace } from '../labels/label-workspace';
-import { Totals } from './totals';
+import { Badge, Button, Code, Icon, LinkButton, Tabs } from '../ui';
+import { DeliveryLabels } from './delivery-labels';
 import { ReceivedUnits } from './received-units';
 
+type Line = AcceptedReceipt['lines'][number];
+type View = 'summary' | 'print' | 'units';
+
+/**
+ * Owner request 4 Dec 2026: one compact view. The top carries the summary (usable, damaged,
+ * cost price, selling price) and a Print menu (all labels or one product); printing is a tab.
+ */
 export function ReceiptDetails({
   receipt,
+  actorId,
   onStock,
-  onUnitLabels,
 }: {
   receipt: AcceptedReceipt;
+  actorId?: string;
   onStock?: (productId: string) => void;
-  onUnitLabels?: (receiptId:string)=>void;
 }) {
-  const [labelsOpen, setLabelsOpen] = useState(false);
-  const [unitsOpen, setUnitsOpen] = useState(false);
-  const stock = useApiRead<OperationalStock>(`stock?batchId=${receipt.batch.id}`);
+  const seeMoney = useCanSeeMoney();
+  const [view, setView] = useState<View>('summary');
+  const [printScope, setPrintScope] = useState('');
+  const prices = useSellingPrices(seeMoney ? receipt.lines : []);
+  const serialized = Boolean(receipt.serialization && actorId);
+  const single = receipt.lines.length === 1 ? receipt.lines[0]! : null;
 
-  const columns: Column<(typeof receipt.lines)[number]>[] = [
-    {
-      key: 'product',
-      label: 'Product / supplier code',
-      wide: true,
-      cell: (line) => (
-        <>
-          <span className="block font-medium">
-            {line.productName} · {line.variantName}
-          </span>
-          <span className="mt-1 flex items-start gap-2">
-            <Code>{line.fullCode}</Code>
-            <CopyButton value={line.fullCode} label="supplier code" />
-          </span>
-          <span className="mt-1 block">
-            <Code tone="brand">
-              Product {line.productCode ?? '—'} · Lot{' '}
-              {line.lotCode ?? '—'}
-            </Code>
-          </span>
-          {onStock ? (
-            <LinkButton className="mt-1.5" onClick={() => onStock(line.productId)}>
-              Inspect stock lots
-            </LinkButton>
-          ) : null}
-          {line.damageReason ? (
-            <span className="mt-1.5 block font-sans text-xs leading-[1.6] text-damaged">
-              {line.damageReason}
-            </span>
-          ) : null}
-        </>
-      ),
-    },
-    {
-      key: 'usable',
-      label: 'Usable',
-      align: 'right',
-      cell: (line) => <Badge tone="usable">{line.usableQuantity}</Badge>,
-    },
-    {
-      key: 'damaged',
-      label: 'Damaged',
-      align: 'right',
-      cell: (line) => <Badge tone="damaged">{line.damagedQuantity}</Badge>,
-    },
-    {
-      key: 'cost',
-      label: 'Original unit cost',
-      moneyOnly: true,
-      cell: (line) => <span>{money(line.purchaseCost?.amount ?? null)}{line.purchaseCost?.zeroReason ? <span className="block text-xs">{line.purchaseCost.zeroReason}</span> : null}</span>,
-    },
-    {
-      key: 'total',
-      label: 'Total',
-      align: 'right',
-      cell: (line) => <span className="font-medium">{line.totalQuantity}</span>,
-    },
-  ];
+  const priceOf = (line: Line) => (line.variantId ? prices[line.variantId] ?? null : null);
+  const known = receipt.lines.filter((line) => line.purchaseCost);
+  const costTotal = known.reduce((sum, line) => sum + Number(line.purchaseCost!.amount) * Number(line.totalQuantity), 0);
+  const priced = receipt.lines.filter((line) => priceOf(line) !== null);
+  const sellingTotal = priced.reduce((sum, line) => sum + Number(priceOf(line)) * Number(line.usableQuantity), 0);
+
+  function print(scope: string) {
+    setPrintScope(scope);
+    setView('print');
+  }
 
   return (
-    <section aria-label="Accepted receipt" className="space-y-4">
-      <Panel
-        title={receipt.batch.publicCode}
-        description={`${receipt.batch.supplierName} · ${receipt.batch.sourceName}`}
-        action={<Badge tone="usable">Accepted</Badge>}
-      >
-        <Stack gap="tight">
-          <Footnote>
-            Delivered {formatDate(receipt.batch.deliveredOn)} · Accepted{' '}
-            {formatDateTime(receipt.batch.acceptedAt)}
-          </Footnote>
+    <section aria-label="Accepted receipt" className="space-y-5">
+      <header className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="font-sans text-xl font-semibold tracking-[-0.03em] text-ink">{receipt.batch.publicCode}</h2>
+            <Badge tone="usable">Accepted</Badge>
+          </div>
+          <p className="mt-1 text-sm text-grey-2">
+            {receipt.batch.supplierName} · {receipt.batch.sourceName} · Delivered {formatDate(receipt.batch.deliveredOn)}
+            {receipt.batch.invoiceReference ? <> · Invoice {receipt.batch.invoiceReference}</> : null}
+          </p>
+        </div>
+        <PrintMenu lines={receipt.lines} perProduct={serialized} onPrint={print} />
+      </header>
 
-          {receipt.batch.invoiceReference ? (
-            <p className="font-sans text-sm tracking-[-0.02em] text-ink">
-              Invoice reference:{' '}
-              <span className="font-medium">{receipt.batch.invoiceReference}</span>
-            </p>
-          ) : null}
+      <dl aria-label="Delivery summary" className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-black/[0.07] bg-black/[0.07] sm:grid-cols-4">
+        <Figure label="Usable" value={receipt.totals.usable} tone="usable" />
+        <Figure label="Damaged" value={receipt.totals.damaged} tone="damaged" />
+        {seeMoney ? (
+          <>
+            <Figure
+              label="Cost price"
+              value={single ? (single.purchaseCost ? money(single.purchaseCost.amount) : 'Not added') : known.length ? money(costTotal.toFixed(2)) : 'Not added'}
+              hint={single ? (single.purchaseCost ? 'per item' : 'Add it under Needing a cost') : `total · ${known.length} of ${receipt.lines.length} products costed`}
+            />
+            <Figure
+              label="Selling price"
+              value={single ? (priceOf(single) !== null ? money(priceOf(single)) : 'Not set') : priced.length ? money(sellingTotal.toFixed(2)) : 'Not set'}
+              hint={single ? (priceOf(single) !== null ? 'per item' : 'Set it on the product') : `usable stock · ${priced.length} of ${receipt.lines.length} priced`}
+            />
+          </>
+        ) : null}
+      </dl>
 
-          <Totals {...receipt.totals} />
+      <Tabs
+        label="Receipt views"
+        value={view}
+        onChange={setView}
+        tabs={[
+          { value: 'summary', label: 'Products' },
+          { value: 'print', label: 'Print labels' },
+          ...(receipt.serialization ? [{ value: 'units' as const, label: 'Item codes' }] : []),
+        ]}
+      />
 
-          <Disclosure summary="Delivery record" className="border-t border-black/[0.06] pt-4">
-            <Footnote className="mt-3">
-              <Code tone="muted" className="block">
-                Origin {receipt.batch.originId}
-              </Code>
-              <Code tone="muted" className="mt-1 block">
-                Acceptance sequence {receipt.originSequence}
-              </Code>
-            </Footnote>
-          </Disclosure>
-        </Stack>
-      </Panel>
+      {view === 'summary' ? (
+        <ul aria-label="Delivered products" className="divide-y divide-black/[0.06] border-y border-black/[0.06]">
+          {receipt.lines.map((line) => (
+            <li key={line.id} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 py-3">
+              <div className="min-w-0">
+                {onStock ? (
+                  <LinkButton className="font-medium" onClick={() => onStock(line.productId)}>{line.productName} · {line.variantName}</LinkButton>
+                ) : (
+                  <p className="font-medium text-ink">{line.productName} · {line.variantName}</p>
+                )}
+                <CodesOnly><Code tone="muted" className="block text-xs">{line.fullCode}</Code></CodesOnly>
+                {line.damageReason ? <p className="mt-0.5 text-xs text-damaged">{line.damageReason}</p> : null}
+              </div>
+              <div className="flex flex-wrap items-center gap-2 text-sm">
+                <Badge tone="usable">{line.usableQuantity} usable</Badge>
+                {Number(line.damagedQuantity) ? <Badge tone="damaged">{line.damagedQuantity} damaged</Badge> : null}
+                {seeMoney && !single ? (
+                  <span className="text-xs text-grey-2">
+                    Cost {line.purchaseCost ? money(line.purchaseCost.amount) : 'not added'} · Sells {priceOf(line) !== null ? money(priceOf(line)) : 'not set'}
+                  </span>
+                ) : null}
+              </div>
+            </li>
+          ))}
+        </ul>
+      ) : null}
 
-      {receipt.serialization ? <Panel title="Individual physical units" action={<Badge>{receipt.serialization.unitCount} unique units</Badge>}>
-        <Disclosure summary="View item codes" onOpen={() => setUnitsOpen(true)}>
-          {unitsOpen ? <ReceivedUnits key={receipt.id} receiptId={receipt.id} /> : null}
-        </Disclosure>
-      </Panel> : null}
-
-      <Panel
-        level={3}
-        title="Delivered lines"
-        description="Usable and damaged quantities are recorded separately and never combined."
-        flush
-      >
-<PagedItems items={receipt.lines}>{pageItems =>         <DataTable
-          bare
-          columns={columns}
-          rows={[...pageItems]}
-          rowKey={(line) => line.id}
-          emptyMessage="This receipt has no lines."
-        />}</PagedItems>
-        <Footnote className="px-5 py-4">Accepted receipts can't be edited.</Footnote>
-      </Panel>
-
-      <Panel level={3} label="Accepted batch balances" title="Current balances in this batch">
-        {stock.loading ? (
-          <DetailSkeleton rows={2} />
-        ) : stock.error ? (
-          <ErrorNotice message={stock.error} onRetry={stock.refresh} />
+      {view === 'print' ? (
+        serialized ? (
+          <DeliveryLabels key={printScope} receipt={receipt} receiptLineId={printScope} actorId={actorId!} onScope={setPrintScope} />
         ) : (
-          <PagedItems items={(stock.data?.lots ?? [])}>{pageItems => <ul className="space-y-2.5">{pageItems.map((lot) => (
-              <li key={lot.lotId} className="group flex flex-wrap items-center gap-2">
-                <Code>{lot.fullCode}</Code>
-                <CopyButton value={lot.fullCode} label="supplier code" />
-                <Badge tone="usable">{lot.usable} usable</Badge>
-                <Badge tone="damaged">{lot.damaged} damaged</Badge>
-              </li>
-            ))}</ul>}</PagedItems>
-        )}
-      </Panel>
+          <LabelWorkspace receiptId={receipt.id} compact />
+        )
+      ) : null}
 
-      <Panel className="overflow-visible" level={3} title="Labels" description="Printing never changes inventory.">
-        {receipt.serialization && onUnitLabels ? <div className="mb-4"><Button onClick={()=>onUnitLabels(receipt.id)}>Print individual unit labels</Button></div> : null}
-        <Disclosure
-          summary="Print labels for this receipt"
-          onOpen={() => setLabelsOpen(true)}
-        >
-          {labelsOpen ? <LabelWorkspace receiptId={receipt.id} compact /> : null}
-        </Disclosure>
-      </Panel>
+      {view === 'units' && receipt.serialization ? <ReceivedUnits key={receipt.id} receiptId={receipt.id} /> : null}
     </section>
   );
+}
+
+function Figure({ label, value, hint, tone }: { label: string; value: string; hint?: string; tone?: 'usable' | 'damaged' }) {
+  return (
+    <div className="min-w-0 bg-white px-4 py-3">
+      <dt className="text-xs text-grey-2">{label}</dt>
+      <dd className={`mt-1 break-words font-sans text-lg font-semibold tracking-[-0.02em] ${tone === 'usable' ? 'text-usable' : tone === 'damaged' ? 'text-damaged' : 'text-ink'}`}>{value}</dd>
+      {hint ? <dd className="text-xs text-grey-3">{hint}</dd> : null}
+    </div>
+  );
+}
+
+/** "Print labels" button with a menu: every label, or one product's labels. */
+function PrintMenu({ lines, perProduct, onPrint }: { lines: Line[]; perProduct: boolean; onPrint: (scope: string) => void }) {
+  const [open, setOpen] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const close = (event: MouseEvent | KeyboardEvent) => {
+      if (event instanceof KeyboardEvent ? event.key === 'Escape' : !root.current?.contains(event.target as Node)) setOpen(false);
+    };
+    document.addEventListener('mousedown', close);
+    document.addEventListener('keydown', close);
+    return () => { document.removeEventListener('mousedown', close); document.removeEventListener('keydown', close); };
+  }, [open]);
+  if (!perProduct || lines.length < 2) return <Button onClick={() => onPrint('')}><Icon icon={PrinterIcon} size={16} />Print labels</Button>;
+  const choose = (scope: string) => { setOpen(false); onPrint(scope); };
+  return (
+    <div ref={root} className="relative">
+      <Button aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((value) => !value)}>
+        <Icon icon={PrinterIcon} size={16} />Print labels<Icon icon={ArrowDown01Icon} size={14} />
+      </Button>
+      {open ? (
+        <div role="menu" aria-label="Print labels for" className="absolute right-0 z-20 mt-2 w-72 overflow-hidden rounded-xl border border-black/10 bg-white py-1 shadow-lg">
+          <button type="button" role="menuitem" className="block w-full px-4 py-2.5 text-left text-sm font-semibold hover:bg-surface-muted" onClick={() => choose('')}>
+            All products ({plural(lines.reduce((sum, line) => sum + Number(line.totalQuantity), 0), 'item')})
+          </button>
+          <div className="border-t border-black/[0.06]" />
+          {lines.map((line) => (
+            <button key={line.id} type="button" role="menuitem" className="block w-full px-4 py-2 text-left text-sm hover:bg-surface-muted" onClick={() => choose(line.id)}>
+              {line.productName} · {line.variantName} <span className="text-grey-2">({line.totalQuantity})</span>
+            </button>
+          ))}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+/** Effective selling price per variant (own price, else product price). Admin only. */
+function useSellingPrices(lines: Line[]): Record<string, string | null> {
+  const [prices, setPrices] = useState<Record<string, string | null>>({});
+  const products = [...new Set(lines.map((line) => line.productId))].sort().join(',');
+  useEffect(() => {
+    if (!products) return;
+    let live = true;
+    Promise.all(products.split(',').map((id) => api<ProductPrices>(`financial/products/${id}/prices`).catch(() => null))).then((rows) => {
+      if (!live) return;
+      const next: Record<string, string | null> = {};
+      for (const row of rows) for (const variant of row?.variants ?? []) next[variant.variantId] = variant.effectivePrice;
+      setPrices(next);
+    });
+    return () => { live = false; };
+  }, [products]);
+  return prices;
 }

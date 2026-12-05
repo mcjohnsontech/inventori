@@ -1,6 +1,6 @@
 'use client';
 import { LIST_PAGE_SIZE } from '@dayari/contracts';
-import { ArrowLeft01Icon, ArrowRight01Icon, Invoice01Icon, RefreshIcon } from '@hugeicons/core-free-icons';
+import { ArrowRight01Icon, Invoice01Icon, RefreshIcon } from '@hugeicons/core-free-icons';
 import { useEffect, useState } from 'react';
 import type { AcceptedReceipt } from '@dayari/contracts';
 
@@ -11,7 +11,6 @@ import type { ReceiptSummary } from '../dashboard';
 import { MissingCosts } from './missing-costs';
 import {
   Badge,
-  Breadcrumb,
   Button,
   Code,
   DetailSkeleton,
@@ -19,10 +18,8 @@ import {
   EmptyState,
   ErrorNotice,
   Field,
-  Footnote,
   Icon,
   Input,
-  LinkButton,
   ListSkeleton,
   Page,
   PageHeader,
@@ -45,12 +42,14 @@ function LabelStatus({ row }: { row: ReceiptSummary }) {
 
 export function ReceiptsWorkspace({
   initialReceiptId = '',
+  actorId,
   onUnitLabels,
   onStock,
   onSelect,
   onReceive,
 }: {
   initialReceiptId?: string;
+  actorId?: string;
   onUnitLabels?: (receiptId:string)=>void;
   onStock: (id: string) => void;
   onSelect: (id: string) => void;
@@ -87,7 +86,7 @@ export function ReceiptsWorkspace({
       <PageHeader
         eyebrow="Deliveries"
         title="Deliveries"
-        description="Immutable delivery records, ordered by acceptance. Delivery dates remain separate from the time stock was recorded."
+        description=""
         actions={
           <>
             {onReceive ? <Button onClick={onReceive}>Receive delivery</Button> : null}
@@ -109,13 +108,6 @@ export function ReceiptsWorkspace({
 
       {id ? (
         <DetailsDrawer wide title="Accepted receipt" closeLabel="Close receipt details" onClose={()=>select('')}>
-          <Breadcrumb>
-            <LinkButton onClick={() => select('')}>
-              <Icon icon={ArrowLeft01Icon} size={15} strokeWidth={2} />
-              Back to receipt history
-            </LinkButton>
-          </Breadcrumb>
-
           {receipt.loading ? (
             <div className={cn(card, 'p-6')}>
               <DetailSkeleton rows={5} />
@@ -123,7 +115,7 @@ export function ReceiptsWorkspace({
           ) : receipt.error ? (
             <ErrorNotice message={receipt.error} onRetry={receipt.refresh} />
           ) : receipt.data ? (
-            <ReceiptDetails key={receipt.data.id} receipt={receipt.data} onStock={onStock} onUnitLabels={onUnitLabels} />
+            <ReceiptDetails key={receipt.data.id} receipt={receipt.data} actorId={actorId} onStock={onStock} />
           ) : null}
         </DetailsDrawer>
       ) : null}
@@ -168,10 +160,6 @@ export function ReceiptsWorkspace({
               </Button>
             ) : null}
           </div>
-
-          <Footnote className="border-b border-black/[0.06] px-5 py-3">
-            Showing the latest 100 deliveries. Search and date filters apply to these.
-          </Footnote>
 
           {history.loading ? (
             <ListSkeleton rows={6} />
@@ -220,9 +208,6 @@ export function ReceiptsWorkspace({
           <Pager page={current} pageCount={pageCount} total={rows.length} onChange={setPage} />
         </section>
 
-      <Footnote className="mt-5">
-        Accepted deliveries can't be edited. Open a receipt to see its items, lots and labels.
-      </Footnote>
     </Page>
   );
 }

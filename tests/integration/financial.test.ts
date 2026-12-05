@@ -91,6 +91,24 @@ describe('financial evidence and ledger valuation',()=>{
   await expect(db.$transaction(async tx=>{const id=randomUUID();await tx.$executeRaw`INSERT INTO "PurchaseCost" ("receiptLineId","originId",amount,currency,"zeroReason","commandId","actorId","recordedAt","enteredLater","originSequence") VALUES (${other}::uuid,${originId}::uuid,1,'NGN','',${id}::uuid,${managerUser.id}::uuid,clock_timestamp(),true,1)`;})).rejects.toThrow(/Only a shop Admin/);
  });
  // Owner decisions 26 Nov 2026: one price per product; a variant's own price stays until an Admin removes it.
+ // Owner decision 4 Dec 2026: a first price needs no reason; changing a price still needs one.
+ it('sets a first price without a reason, records it as the initial price, and requires a reason to change it',async()=>{
+  const setup=(await send('receiving/product-setups',{sourceId,product:{name:`Onboarded ${randomUUID()}`,description:''},variants:[]}).expect(201)).body;
+  const sku=await db.supplierVariantSku.findUniqueOrThrow({where:{id:setup.skus[0].id}});
+  const first={productId:setup.id,amount:'25.00',currency:'NGN',reason:'',previousPriceId:null,confirmed:true};
+  await send('financial/product-prices',first,randomUUID(),manager).expect(403);
+  const price=(await send('financial/product-prices',first).expect(201)).body;
+  await send('financial/product-prices',{...first,reason:'too short'}).expect(400);
+  await send('financial/product-prices',{...first,amount:'27.00',previousPriceId:price.id}).expect(400);
+  await send('financial/product-prices',{...first,amount:'27.00',reason:'short',previousPriceId:price.id}).expect(400);
+  await send('financial/product-prices',{...first,amount:'27.00',reason:'Supplier raised the price',previousPriceId:price.id}).expect(201);
+  const own=(await send('financial/selling-prices',{variantId:sku.variantId,amount:'30.00',currency:'NGN',previousPriceId:null,confirmed:true}).expect(201)).body;
+  await send('financial/selling-prices',{variantId:sku.variantId,amount:null,currency:'NGN',reason:'',previousPriceId:own.id,confirmed:true}).expect(400);
+  const history=(await get(`financial/report?productId=${setup.id}`).expect(200)).body.priceHistory;
+  expect(history.find((h:any)=>h.id===price.id).reason).toBe('Initial selling price');
+  expect(history.find((h:any)=>h.id===own.id).reason).toBe('Initial selling price');
+  expect(history.find((h:any)=>h.scope==='PRODUCT'&&h.amount==='27.00').reason).toBe('Supplier raised the price');
+ });
  it('prices products once, keeps variant overrides through product changes and falls back after removal',async()=>{
   await get(`financial/products/${productId}/prices`,manager).expect(403);
   const first={productId,amount:'15.00',currency:'NGN',reason:'Standard product selling price',previousPriceId:null,confirmed:true};

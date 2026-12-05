@@ -218,9 +218,9 @@ export function ReceiveWizard({
       .includes(productSearch.toLowerCase()),
   );
 
-  if (pricingSku) return <DetailsDrawer wide title={`Selling price: ${pricingSku.productName} / ${pricingSku.variantName}`} eyebrow="Receiving" closeLabel="Return to receiving" onClose={() => setPricingSku(null)}><p className="mb-4 text-sm text-grey-2">Selling prices apply to this variant across suppliers. Confirmed price changes are saved separately from this delivery, even if the receipt is later cancelled. Your receiving draft is kept.</p><ProductPricing product={{id:pricingSku.productId,variants:[{id:pricingSku.variantId,name:pricingSku.variantName}]}} role={options.canSetSellingPrice ? 'ADMIN' : 'MANAGER'}/><Button type="button" variant="secondary" className="mt-4" onClick={() => setPricingSku(null)}>Back to receiving</Button></DetailsDrawer>;
+  if (pricingSku) return <DetailsDrawer wide title={`Selling price: ${pricingSku.productName} / ${pricingSku.variantName}`} eyebrow="Receiving" closeLabel="Return to receiving" onClose={() => setPricingSku(null)}><p className="mb-4 text-sm text-grey-2">One price covers all options of this product, for every supplier. Your delivery draft is kept.</p><ProductPricing product={{id:pricingSku.productId,variants:[{id:pricingSku.variantId,name:pricingSku.variantName}]}} role={options.canSetSellingPrice ? 'ADMIN' : 'MANAGER'}/><Button type="button" variant="secondary" className="mt-4" onClick={() => setPricingSku(null)}>Back to receiving</Button></DetailsDrawer>;
   if (vendorRegistration) return <SupplierWizard catalogue={vendorRegistration} receiving allowNewLocation={options.canRegisterLocation ?? false} onClose={() => setVendorRegistration(null)} onSaved={async () => {}} onReceivingSaved={vendorSaved} />;
-  if (registration) return <ProductWizard catalogue={registration} receivingSourceId={sourceId} onClose={() => setRegistration(null)} onSaved={async () => {}} onReceivingSaved={registered} onConfigureSupplier={() => {}} />;
+  if (registration) return <ProductWizard canSetPrice={options.canSetSellingPrice ?? false} catalogue={registration} receivingSourceId={sourceId} onClose={() => setRegistration(null)} onSaved={async () => {}} onReceivingSaved={registered} onConfigureSupplier={() => {}} />;
 
   return (
     <WizardShell
@@ -237,7 +237,6 @@ export function ReceiveWizard({
       onFinish={finish}
       finishLabel="Confirm receipt"
     >
-      {step === 3 && seeMoney ? <div aria-label="Purchase cost review" className="space-y-2">{lines.map(line=><p key={line.skuId} className="break-words text-sm">{options.skus.find(s=>s.id===line.skuId)?.fullCode}: {line.purchaseCost ? `NGN ${line.purchaseCost.amount} per unit${line.purchaseCost.zeroReason ? ' / '+line.purchaseCost.zeroReason : ''}` : 'Purchase cost unknown'}</p>)}</div> : null}
       {step === 0 ? (
         <>
           <div className="flex items-end gap-3"><div className="min-w-0 flex-1"><Field label="Receiving supplier">
@@ -480,7 +479,11 @@ export function ReceiveWizard({
 
       {step === 3 ? (
         <>
-          {options.serializationActive ? <Footnote>{usable + damaged} permanent Unit Codes will be created atomically with this receipt. Damaged units remain separate from usable stock.</Footnote> : null}
+          {seeMoney && lines.some((line) => !line.purchaseCost) ? (
+            <p role="note" aria-label="Purchase cost review" className="rounded-lg border border-black/10 bg-surface-muted px-4 py-3 text-sm text-grey-2">
+              {(() => { const missing = lines.filter((line) => !line.purchaseCost).length; return `${missing === lines.length ? (missing === 1 ? 'This product has' : `All ${missing} products have`) : `${missing} of ${lines.length} products have`} no purchase cost. You can add ${missing === 1 ? 'it' : 'them'} later from Deliveries.`; })()}
+            </p>
+          ) : null}
           <div className={cn(card, 'p-4')}>
             <p className="font-sans text-sm tracking-[-0.02em] text-ink">
               <strong className="font-semibold">{supplier?.name}</strong> · {source?.name}
@@ -493,10 +496,6 @@ export function ReceiveWizard({
                 Invoice reference: {invoiceReference}
               </p>
             ) : null}
-            <Footnote className="mt-3">
-              A new delivery batch will be assigned when accepted. Acceptance is recorded now,
-              independently of the delivery date.
-            </Footnote>
           </div>
 
           <PagedItems items={lines}>{pageItems => <>{pageItems.map((line) => {
@@ -511,6 +510,7 @@ export function ReceiveWizard({
                 <p className="mt-3 font-sans text-sm tracking-[-0.02em] text-ink">
                   Usable: {line.usableQuantity} · Damaged: {line.damagedQuantity} · Total:{' '}
                   {Number(line.usableQuantity) + Number(line.damagedQuantity)}
+                  {seeMoney && line.purchaseCost ? <> · Cost NGN {line.purchaseCost.amount} per item</> : null}
                 </p>
                 {sku.sourceId !== sourceId ? <p role="alert" className="text-danger">This retained line belongs to a different vendor. Remove it or restore its vendor before confirming.</p> : null}
                 {Number(line.damagedQuantity) > 0 ? (
@@ -529,10 +529,7 @@ export function ReceiveWizard({
             delivered={String(usable + damaged)}
           />
 
-          <Footnote>
-            Confirming accepts every line together. Damaged arrivals enter damaged stock only. This
-            receipt cannot be edited or supplemented after acceptance.
-          </Footnote>
+          <Footnote>A delivery can’t be edited after you confirm it.</Footnote>
         </>
       ) : null}
     </WizardShell>

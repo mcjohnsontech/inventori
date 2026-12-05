@@ -386,6 +386,7 @@ export default function DayariInventory() {
 
       {flow === 'product' && user.role === 'ADMIN' ? (
         <ProductWizard
+          canSetPrice
           catalogue={catalogue}
           initialProductId={productContext}
           onClose={() => setFlow(null)}

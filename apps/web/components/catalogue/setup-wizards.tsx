@@ -29,6 +29,23 @@ import {
 import { Summary } from '../wizard/summary';
 import { WizardShell } from '../wizard/wizard-shell';
 
+const validPrice = (value: string) => /^(0|[1-9]\d{0,13})(\.\d{1,2})?$/.test(value.trim());
+
+/** First selling price of a newly onboarded product (no reason needed). Returns false on failure. */
+async function saveFirstPrice(productId: string, amount: string): Promise<boolean> {
+  const body = JSON.stringify({ productId, amount, currency: 'NGN', reason: '', previousPriceId: null, confirmed: true });
+  const storageKey = `dayari_first_price_${productId}`;
+  const prior = JSON.parse(sessionStorage.getItem(storageKey) ?? 'null') as { fingerprint: string; key: string } | null;
+  const key = prior?.fingerprint === body ? prior.key : crypto.randomUUID();
+  sessionStorage.setItem(storageKey, JSON.stringify({ fingerprint: body, key }));
+  try {
+    const response = await fetch('/api/financial/product-prices', { method: 'POST', headers: { 'Content-Type': 'application/json', 'Idempotency-Key': key }, body });
+    if (!response.ok) return false;
+    sessionStorage.removeItem(storageKey);
+    return true;
+  } catch { return false; }
+}
+
 async function saveSetup(type: string, body: unknown, receiving = false) {
   // Reuse the submission key for an unchanged body so a lost response cannot double-post.
   const fingerprint = JSON.stringify(body);
@@ -357,13 +374,16 @@ export function ProductWizard({
   initialProductId = '',
   receivingSourceId,
   onReceivingSaved,
-}: Props & { initialProductId?: string; onConfigureSupplier: (supplierId: string) => void; receivingSourceId?: string; onReceivingSaved?: (skus: { id: string }[]) => Promise<void> }) {
+  canSetPrice = false,
+}: Props & { initialProductId?: string; onConfigureSupplier: (supplierId: string) => void; receivingSourceId?: string; onReceivingSaved?: (skus: { id: string }[]) => Promise<void>; canSetPrice?: boolean }) {
   const [step, setStep] = useState(receivingSourceId ? 1 : 0);
   const [supplierId, setSupplierId] = useState(catalogue.suppliers.find(row => row.sources.some(source => source.id === receivingSourceId))?.id ?? '');
   const [sourceId, setSourceId] = useState(receivingSourceId ?? '');
   const [productId, setProductId] = useState('');
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
+  // Owner decision 4 Dec 2026: an Admin sets a new product's selling price while onboarding it.
+  const [price, setPrice] = useState('');
   const [options, setOptions] = useState(false);
   const [extending, setExtending] = useState(false);
   const [attributes, setAttributes] = useState(['Colour']);
@@ -462,6 +482,11 @@ export function ProductWizard({
       return;
     }
 
+    if (value > step && step === 1 && !product && price.trim() && !validPrice(price)) {
+      setError('Enter a selling price like 2500 or 2500.50, or leave it blank to set later.');
+      return;
+    }
+
     if (value > step && step === 2 && (options || product) && !selected.length) {
       setError('Select at least one variant.');
       return;
@@ -496,9 +521,11 @@ export function ProductWizard({
 
     try {
       const result = await saveSetup('product-setups', body, Boolean(receivingSourceId));
+      // The product is saved first; a price failure never undoes it and can be set on the product later.
+      const priceSaved = canSetPrice && !product && price.trim() ? await saveFirstPrice(result.id, price.trim()) : true;
       if (onReceivingSaved) await onReceivingSaved(result.skus);
       else await onSaved(
-        `Product saved. ${result.skus.map((sku: { fullCode: string }) => sku.fullCode).join(', ')}`,
+        `Product saved. ${result.skus.map((sku: { fullCode: string }) => sku.fullCode).join(', ')}${priceSaved ? '' : '. The selling price could not be saved; set it on the product.'}`,
       );
     } catch (failure) {
       setError((failure as Error).message);
@@ -669,6 +696,13 @@ export function ProductWizard({
                   />
                 )}
               </Field>
+              {canSetPrice ? (
+                <Field label="Selling price (NGN)" hint="One price for every option of this product. Leave blank to set it later.">
+                  {(id) => (
+                    <Input id={id} inputMode="decimal" placeholder="e.g. 2500" value={price} onChange={(changeEvent) => setPrice(changeEvent.target.value)} />
+                  )}
+                </Field>
+              ) : null}
             </>
           ) : null}
 
@@ -904,6 +938,7 @@ export function ProductWizard({
               { label: 'Supplier', value: supplier?.name ?? '' },
               { label: 'Location', value: source?.name ?? '' },
               { label: 'Product', value: product?.name ?? name },
+              ...(canSetPrice && !product ? [{ label: 'Selling price', value: price.trim() ? `NGN ${price.trim()} per item` : 'Set later' }] : []),
               {
                 label: 'Base code',
                 value: base ? (

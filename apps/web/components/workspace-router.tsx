@@ -211,6 +211,7 @@ function WorkspaceContent({
       return (
         <ReceiptsWorkspace
           initialReceiptId={detail.receipt}
+          actorId={user.id}
           onUnitLabels={(id)=>navigate('labels','',id)}
           onSelect={(id) => navigate('receipts', id)}
           onStock={(id) => navigate('inventory', id)}

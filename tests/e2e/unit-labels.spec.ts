@@ -20,7 +20,7 @@ test('exact-unit cart preserves drafts and retries, previews genuine labels and 
  const receipt=await post('receipts',{sourceId:source.id,deliveredOn:'2020-01-01',lines:[{skuId:notebook.skus[0].id,usableQuantity:30,damagedQuantity:2,damageReason:'Synthetic damaged covers'},{skuId:notebook.skus[1].id,usableQuantity:20,damagedQuantity:0},{skuId:pen.skus[0].id,usableQuantity:12,damagedQuantity:1,damageReason:'Synthetic damaged barrel'}]});
  const stock=async()=>{const data=await(await page.request.get('/api/stock?batchId='+receipt.batch.id)).json();return data.lots.map((lot:any)=>({lotId:lot.lotId,usable:lot.usable,damaged:lot.damaged,fullCode:lot.fullCode})).sort((a:any,b:any)=>a.lotId.localeCompare(b.lotId));};
  const stockBefore=await stock();
- await page.goto('/#receipts/'+receipt.id);await page.getByRole('button',{name:'Print individual unit labels',exact:true}).click();
+ await page.goto('/#labels/receipt/'+receipt.id);
  await expect(page).toHaveURL(new RegExp('#labels/receipt/'+receipt.id+'$'));
  const selection=page.getByRole('region',{name:'Choose items',exact:true});
  // Owner request 26 Nov 2026: opening labels from a delivery puts all of its unlabelled items in the cart.

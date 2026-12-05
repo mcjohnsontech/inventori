@@ -41,6 +41,17 @@ describe('delivery item totals and label progress', () => {
     expect([...found.unitIds].sort()).toEqual(units.map(u => u.id).sort());
   });
 
+  // Owner request 4 Dec 2026: print one product of a delivery.
+  it('narrows a delivery’s unlabelled items to one product, and refuses a product from another delivery', async () => {
+    const line = receipt.lines[0];
+    const found = (await get(`unit-label-options/delivery?receiptId=${receipt.id}&receiptLineId=${line.id}`, manager).expect(200)).body;
+    expect(found).toMatchObject({ receiptLineId: line.id, units: 5, unlabelled: 5 });
+    const units = await db.$queryRaw<{ id: string }[]>`SELECT id FROM "StockUnit" WHERE "receiptLineId"=${line.id}::uuid`;
+    expect([...found.unitIds].sort()).toEqual(units.map(u => u.id).sort());
+    expect((await get(`unit-label-options/delivery?receiptId=${receipt.id}&receiptLineId=${other.lines[0].id}`).expect(200)).body).toMatchObject({ units: 0, unlabelled: 0, unitIds: [] });
+    await get(`unit-label-options/delivery?receiptId=${receipt.id}&receiptLineId=nope`).expect(400);
+  });
+
   it('counts labels as printed only after they are sent to the printer', async () => {
     const found = (await get(`unit-label-options/delivery?receiptId=${receipt.id}`).expect(200)).body;
     const job = (await send('unit-label-jobs', { kind: 'INITIAL', unitIds: found.unitIds.slice(0, 3), profileId: 'unit-a4-70x35-v2' }, manager).expect(201)).body;

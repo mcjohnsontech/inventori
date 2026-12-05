@@ -34,28 +34,27 @@ test('Manager receives a multi-product delivery, retries a lost response and see
  await page.route('**/api/receipts',async route=>{if(route.request().method()!=='POST'){await route.continue();return;}const key=route.request().headers()['idempotency-key']!;if(first){first=false;sentKey=key;const response=await route.fetch();expect(response.status()).toBe(201);acceptedId=(await response.json()).id;await route.fulfill({status:503,json:{message:'Simulated lost response after commit'}});}else{expect(key).toBe(sentKey);await route.continue();}});
  await dialog.getByRole('button',{name:'Confirm receipt',exact:true}).click();await expect(dialog.getByRole('alert')).toContainText('Simulated lost response');
  await dialog.getByRole('button',{name:'Confirm receipt',exact:true}).click();await expect(dialog).toBeHidden();
- const details=page.getByRole('region',{name:'Accepted receipt',exact:true});await expect(details.getByRole('heading',{level:2,name:/^B-/})).toContainText('B-');await expect(details.getByText('62',{exact:true})).toBeVisible();await expect(details.getByText('65',{exact:true})).toBeVisible();
+ const details=page.getByRole('region',{name:'Accepted receipt',exact:true});await expect(details.getByRole('heading',{level:2,name:/^B-/})).toContainText('B-');await expect(details.getByLabel('Delivery summary')).toContainText('Usable62');await expect(details.getByLabel('Delivery summary')).toContainText('Damaged3');
  const accepted=await (await page.request.get(`/api/receipts/${acceptedId}`)).json();expect(accepted.lines).toHaveLength(3);expect(accepted.totals).toEqual({usable:'62',damaged:'3',delivered:'65'});
  expect(accepted.serialization.unitCount).toBe('65');
- await details.getByText('View item codes',{exact:true}).click();
+ await details.getByRole('button',{name:'Item codes',exact:true}).click();
  const unitTable=details.getByRole('table',{name:'Received physical units'});
  await expect(unitTable.getByRole('row')).toHaveCount(11);
  const unitPage=await (await page.request.get(`/api/receipts/${acceptedId}/units`)).json();
  expect(unitPage.total).toBe(65);expect(new Set(unitPage.units.map((unit:any)=>unit.unitCode)).size).toBe(10);
  await expect(unitTable).toContainText(unitPage.units[0].unitCode);
- const unitPanel=unitTable.locator('..').locator('..');
- await unitPanel.getByRole('button',{name:'Next page',exact:true}).click();
+ await details.getByRole('button',{name:'Next page',exact:true}).click();
  const nextUnitPage=await (await page.request.get(`/api/receipts/${acceptedId}/units?page=2`)).json();
  await expect(unitTable).toContainText(nextUnitPage.units[0].unitCode);
  await mkdir('test-results/consolidation/completion/milestone-2',{recursive:true});
- for(const width of [320,390,768,1024,1440]){await page.setViewportSize({width,height:900});await details.getByRole('heading',{name:'Individual physical units',exact:true}).evaluate(el=>el.scrollIntoView({block:'center'}));await page.screenshot({path:`test-results/consolidation/completion/milestone-2/received-units-${width}.png`});expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);}
+ for(const width of [320,390,768,1024,1440]){await page.setViewportSize({width,height:900});await unitTable.evaluate(el=>el.scrollIntoView({block:'center'}));await page.screenshot({path:`test-results/consolidation/completion/milestone-2/received-units-${width}.png`});expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);}
  const stock=await (await page.request.get(`/api/stock?sourceId=${supplier.source.id}`)).json();expect(stock.lots).toHaveLength(3);expect(stock.lots.find((x:any)=>x.skuId===skus[0].id)).toMatchObject({usable:'30',damaged:'2'});
- await expect(page.getByRole('region',{name:'Accepted batch balances'})).toContainText('30 usable');await page.setViewportSize({width:1280,height:900});await page.screenshot({path:'test-results/receiving-accepted.png'});
- await page.getByRole('button',{name:'Back to receipt history',exact:true}).click();
+ await details.getByRole('button',{name:'Products',exact:true}).click();await expect(details.getByRole('list',{name:'Delivered products'})).toContainText('30 usable');await page.setViewportSize({width:1280,height:900});await page.screenshot({path:'test-results/receiving-accepted.png'});
+ await page.getByRole('button',{name:'Close receipt details',exact:true}).click();
  await page.getByLabel('Search receipts',{exact:true}).fill(accepted.batch.publicCode);
  await page.getByRole('button',{name:`View receipt ${accepted.batch.publicCode}`,exact:true}).click();
  await expect(page.getByRole('region',{name:'Accepted receipt',exact:true})).toContainText(skus[0].fullCode);
- await page.getByRole('button',{name:'Inspect stock lots',exact:true}).first().click();
+ await page.getByRole('region',{name:'Accepted receipt',exact:true}).getByRole('list',{name:'Delivered products'}).getByRole('button').first().click();
  await expect(page.getByRole('heading',{name:'All stock',exact:true})).toBeVisible();
  await page.getByRole('button',{name:'Delivery lots',exact:true}).click();await page.getByRole('row').filter({hasText:accepted.lines[0].lotCode}).getByRole('button',{name:/Details/}).click();
  const provenance=page.getByRole('region',{name:'Where this lot came from',exact:true});

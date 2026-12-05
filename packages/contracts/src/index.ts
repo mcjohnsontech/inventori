@@ -102,7 +102,7 @@ export type ReceivingOptions = { canSetSellingPrice?: boolean; canRegisterLocati
 export type AcceptedReceipt = {
  serialization?: { unitCount: string; manifestPages: number };
  id: string; batch: { id: string; originId: string; publicCode: string; deliveredOn: string; acceptedAt: string; numberedOn: string; invoiceReference: string | null; supplierName: string; sourceName: string };
- originSequence: string; lines: { purchaseCost?: {amount:string;currency:'NGN';zeroReason:string}; id: string; skuId: string; lotId: string; lotCode?: string | null; productCode?: string | null; fullCode: string; productId: string; productName: string; variantName: string; usableQuantity: string; damagedQuantity: string; totalQuantity: string; damageReason: string }[];
+ originSequence: string; lines: { purchaseCost?: {amount:string;currency:'NGN';zeroReason:string}; id: string; skuId: string; lotId: string; lotCode?: string | null; productCode?: string | null; fullCode: string; productId: string; productName: string; variantId?: string | null; variantName: string; usableQuantity: string; damagedQuantity: string; totalQuantity: string; damageReason: string }[];
  totals: { usable: string; damaged: string; delivered: string };
 };
 export type OperationalStock = { asOf: string; lots: { lotId: string; lotCode?: string | null; productCode?: string | null; skuId: string; productId: string; sourceId: string; batchId: string; originId: string; publicCode: string; fullCode: string; productName: string; variantName: string; supplierName: string; sourceName: string; usable: string; damaged: string }[]; bySku: { skuId: string; fullCode: string; usable: string; damaged: string }[]; byProduct: { productId: string; productName: string; usable: string; damaged: string }[] };

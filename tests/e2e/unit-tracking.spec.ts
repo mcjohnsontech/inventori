@@ -49,7 +49,7 @@ test('unit tracking preserves browsing context, records retry-safe QR presentati
   await expect(search).toHaveValue(unit.unitCode.toLowerCase()); await expect(open).toBeFocused();
 
   await page.goto('/#receipts/' + receipt.id);
-  await page.getByText('View item codes', { exact: true }).click();
+  await page.getByRole('button', { name: 'Item codes', exact: true }).click();
   await page.getByRole('button', { name: `Track unit ${unit.unitCode}`, exact: true }).click();
   await expect(drawer).toBeVisible(); await drawer.getByRole('button', { name: 'Close unit details', exact: true }).click();
   await expect(page.getByRole('table', { name: 'Received physical units', exact: true })).toBeVisible();

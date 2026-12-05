@@ -147,7 +147,7 @@ export function CatalogueWorkspace({
 
         <div className="flex flex-wrap items-center gap-3">{product.productCode?<Code>{product.productCode}</Code>:null}{role==='ADMIN'?<Button onClick={()=>onProduct(product.id)}>Add variants or source</Button>:null}<Button variant="secondary" onClick={()=>onStock(product.id)}>View stock lots</Button></div>
 
-      <MoneyOnly><div className="mt-5"><ProductPricing product={product} role={role}/></div></MoneyOnly>
+      <MoneyOnly><div className="mt-5"><Panel title="Selling price"><ProductPricing product={product} role={role}/></Panel></div></MoneyOnly>
 
         <div className="mt-6 flex flex-wrap items-center gap-2.5">
           <Badge tone="brand">Product</Badge>
