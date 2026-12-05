@@ -3,7 +3,9 @@ import { ProductPricing } from '../financial';
 import { useCanSeeMoney } from '../../lib/role';
 import { PagedItems } from '../ui/paged-items';
 import { formatDate } from '../../lib/format';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import type { ProductPrices } from '@dayari/contracts';
+import { api } from '../../lib/api';
 import {
   lagosDate,
   receiptSchema,
@@ -31,7 +33,7 @@ import { notifyAuthFailure } from '../../lib/api';
 import { cn } from '../../lib/cn';
 import { WizardShell } from '../wizard/wizard-shell';
 import { Totals } from './totals';
-import { ProductWizard, SupplierWizard } from '../catalogue/setup-wizards';
+import { ProductWizard, SupplierWizard, saveFirstPrice, validPrice } from '../catalogue/setup-wizards';
 
 type DraftLine = {
   skuId: string;
@@ -84,6 +86,18 @@ export function ReceiveWizard({
   const [error, setError] = useState('');
 
   const submitting = useRef(false);
+  // Owner request 5 Dec 2026: when a product has no selling price yet, the Admin enters it here,
+  // beside the cost. It is saved as the product's first price once the delivery is confirmed.
+  const [newPrices, setNewPrices] = useState<Record<string, string>>({});
+  const [priced, setPriced] = useState<Record<string, boolean>>({});
+  const productIds = [...new Set(lines.map((line) => options.skus.find((sku) => sku.id === line.skuId)?.productId).filter(Boolean) as string[])].sort().join(',');
+  useEffect(() => {
+    if (!seeMoney || step !== 2 || pricingSku || !productIds) return;
+    let live = true;
+    Promise.all(productIds.split(',').map((id) => api<ProductPrices>(`financial/products/${id}/prices`).then((row) => [id, row.productPrice !== null || row.variants.some((variant) => variant.ownPrice !== null)] as const).catch(() => [id, true] as const)))
+      .then((rows) => { if (live) setPriced(Object.fromEntries(rows)); });
+    return () => { live = false; };
+  }, [seeMoney, step, pricingSku, productIds]);
 
   async function openVendor() {
     setRegistering(true); setError('');
@@ -161,6 +175,11 @@ export function ReceiveWizard({
         setError(valid.error.issues.map((issue) => issue.message).join('. '));
         return;
       }
+      const badPrice = Object.entries(newPrices).find(([, amount]) => amount.trim() && !validPrice(amount));
+      if (badPrice) {
+        setError('Enter a selling price like 2500 or 2500.50, or leave it blank to set later.');
+        return;
+      }
     }
 
     setStep(next);
@@ -198,6 +217,10 @@ export function ReceiveWizard({
       });
 
       sessionStorage.removeItem('dayari_pending_receipt');
+      // First selling prices entered beside the cost; a failure leaves the product unpriced.
+      for (const [productId, amount] of Object.entries(newPrices)) {
+        if (amount.trim() && priced[productId] === false) await saveFirstPrice(productId, amount.trim());
+      }
       onSaved(result);
     } catch (failure) {
       setError(
@@ -442,9 +465,15 @@ export function ReceiveWizard({
                 </div>
 
                 {seeMoney ? <>
-                <Field label={`${sku.fullCode} unit purchase cost (NGN)`}>{id => <Input id={id} inputMode="decimal" placeholder="Unknown" value={line.purchaseCost?.amount ?? ''} onChange={event => change(index, {purchaseCost:event.target.value === '' ? null : {amount:event.target.value,currency:'NGN',zeroReason:line.purchaseCost?.zeroReason ?? ''}})} />}</Field>
-                <Button type="button" variant="secondary" aria-label={`${options.canSetSellingPrice ? 'Set' : 'View'} selling price for ${sku.fullCode}`} onClick={() => setPricingSku(sku)}>{options.canSetSellingPrice ? 'Set selling price' : 'View selling price'}</Button>
-                <Footnote>Actual cost per delivered unit, including damaged arrivals. Leave blank when unknown. Historical receipt costs cannot be edited.</Footnote>
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <Field label="Cost price per item (NGN)">{id => <Input id={id} aria-label={`${sku.fullCode} unit purchase cost (NGN)`} inputMode="decimal" placeholder="What did you pay for one item?" value={line.purchaseCost?.amount ?? ''} onChange={event => change(index, {purchaseCost:event.target.value === '' ? null : {amount:event.target.value,currency:'NGN',zeroReason:line.purchaseCost?.zeroReason ?? ''}})} />}</Field>
+                  {priced[sku.productId] === false && options.canSetSellingPrice ? (
+                    <Field label="Selling price per item (NGN)">{id => <Input id={id} aria-label={`${sku.productName} selling price (NGN)`} inputMode="decimal" placeholder="What will you sell one for?" value={newPrices[sku.productId] ?? ''} onChange={event => setNewPrices(current => ({ ...current, [sku.productId]: event.target.value }))} />}</Field>
+                  ) : priced[sku.productId] ? (
+                    <div className="self-end"><Button type="button" variant="secondary" aria-label={`Change selling price for ${sku.fullCode}`} onClick={() => setPricingSku(sku)}>{options.canSetSellingPrice ? 'Change selling price' : 'View selling price'}</Button></div>
+                  ) : null}
+                </div>
+                <Footnote>Cost includes any items that arrived damaged. Leave it blank if you don’t know it yet{priced[sku.productId] === false ? '; the selling price covers every option of this product' : ''}.</Footnote>
                 {line.purchaseCost && /^0(\.0{1,2})?$/.test(line.purchaseCost.amount) ? <Field label={`${sku.fullCode} zero-cost acquisition reason`}>{id => <Textarea id={id} required minLength={10} value={line.purchaseCost?.zeroReason ?? ''} onChange={event => change(index,{purchaseCost:{...line.purchaseCost!,zeroReason:event.target.value}})} />}</Field> : null}
                 </> : null}
                 {sku.sourceId !== sourceId ? <p role="alert" className="text-danger">This retained line belongs to a different vendor. Remove it or restore its vendor before confirming.</p> : null}
@@ -511,6 +540,7 @@ export function ReceiveWizard({
                   Usable: {line.usableQuantity} · Damaged: {line.damagedQuantity} · Total:{' '}
                   {Number(line.usableQuantity) + Number(line.damagedQuantity)}
                   {seeMoney && line.purchaseCost ? <> · Cost NGN {line.purchaseCost.amount} per item</> : null}
+                  {seeMoney && priced[sku.productId] === false && newPrices[sku.productId]?.trim() ? <> · Sells NGN {newPrices[sku.productId]!.trim()} per item</> : null}
                 </p>
                 {sku.sourceId !== sourceId ? <p role="alert" className="text-danger">This retained line belongs to a different vendor. Remove it or restore its vendor before confirming.</p> : null}
                 {Number(line.damagedQuantity) > 0 ? (

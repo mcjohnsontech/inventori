@@ -29,10 +29,10 @@ import {
 import { Summary } from '../wizard/summary';
 import { WizardShell } from '../wizard/wizard-shell';
 
-const validPrice = (value: string) => /^(0|[1-9]\d{0,13})(\.\d{1,2})?$/.test(value.trim());
+export const validPrice = (value: string) => /^(0|[1-9]\d{0,13})(\.\d{1,2})?$/.test(value.trim());
 
 /** First selling price of a newly onboarded product (no reason needed). Returns false on failure. */
-async function saveFirstPrice(productId: string, amount: string): Promise<boolean> {
+export async function saveFirstPrice(productId: string, amount: string): Promise<boolean> {
   const body = JSON.stringify({ productId, amount, currency: 'NGN', reason: '', previousPriceId: null, confirmed: true });
   const storageKey = `dayari_first_price_${productId}`;
   const prior = JSON.parse(sessionStorage.getItem(storageKey) ?? 'null') as { fingerprint: string; key: string } | null;
