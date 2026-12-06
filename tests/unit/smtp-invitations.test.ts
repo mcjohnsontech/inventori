@@ -3,7 +3,7 @@ import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { SMTPServer } from 'smtp-server';
 import { generate } from 'selfsigned';
-import { invitationConfig, invitationConfigProblem, type InvitationMessage } from '../../apps/api/src/invitation-mail.js';
+import { invitationConfig, invitationConfigProblem, mailFailureCode, type InvitationMessage } from '../../apps/api/src/invitation-mail.js';
 import { SmtpInvitationTransport } from '../../apps/api/src/smtp-invitation-transport.js';
 
 const password = randomBytes(24).toString('hex');
@@ -38,8 +38,15 @@ describe('SMTP invitation configuration', () => {
     expect(invitationConfigProblem({...env(),SMTP_FROM_ADDRESS:'Sender <bad@fixture.test>'})).toContain('SMTP_FROM_ADDRESS');
     expect(invitationConfigProblem({...env(),SMTP_HOST:'smtp://relay:587'})).toContain('SMTP_HOST');
     expect(invitationConfigProblem({...env(),SMTP_PORT:'465'})).toContain('SMTP_PORT');
+    expect(invitationConfigProblem({...env(),SMTP_PORT:'2525'})).toBeUndefined();
     const problem=invitationConfigProblem({...env(),SMTP_USER:'',SMTP_FROM_ADDRESS:'not-an-email'})??'';
     expect(problem).toContain('SMTP_USER');expect(problem).not.toContain(password);expect(problem).not.toContain('not-an-email');
+  });
+  it('reduces a failed send to a code with no recipient, link or password', () => {
+    expect(mailFailureCode(Object.assign(new Error('Greeting never received from colleague@fixture.test'),{code:'ETIMEDOUT'}))).toBe('ETIMEDOUT');
+    expect(mailFailureCode(Object.assign(new Error(`535 bad ${password}`),{code:'EAUTH',responseCode:535}))).toBe('EAUTH (535)');
+    expect(mailFailureCode(Object.assign(new Error('x'),{code:'colleague@fixture.test'}))).toBe('unknown');
+    expect(mailFailureCode('boom')).toBe('unknown');
   });
   it('keeps isolated mode explicit and never enables live transport by default', () => {
     const config=invitationConfig({...env(),INVITATION_TRANSPORT:'isolated',APP_PUBLIC_URL:'http://127.0.0.1:3101/'});

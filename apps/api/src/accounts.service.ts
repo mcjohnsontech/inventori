@@ -7,7 +7,7 @@ import { Prisma, type PrismaClient, type User } from '@prisma/client';
 import { idempotencyKeySchema, staffCreate, staffQuery, staffUpdate, sessionRevoke, passwordChange, type StaffSummary, LIST_PAGE_SIZE } from '@dayari/contracts';
 import { canonical, digest, passwordHash, verifyPassword } from './security.js';
 import type { ZodType } from 'zod';
-import type { InvitationConfig } from './invitation-mail.js';
+import { mailFailureCode, type InvitationConfig } from './invitation-mail.js';
 function parse<T>(schema:ZodType<T>,input:unknown):T{const result=schema.safeParse(input);if(!result.success)throw new BadRequestException('Check account fields and password requirements');return result.data;}
 export function staffDto(user:User):StaffSummary{return {id:user.id,name:user.name,email:user.email,role:user.role,active:user.active,mustChangePassword:user.mustChangePassword,createdAt:user.createdAt.toISOString()};}
 export class AccountsService {
@@ -17,7 +17,7 @@ export class AccountsService {
  private async welcome(user:StaffSummary,password:string):Promise<'sent'|'failed'|'off'>{
   if(!this.mail)return 'off';
   try{await this.mail.transport.sendWelcome({to:user.email,name:user.name,password,signInUrl:new URL('/',this.mail.publicUrl).toString()});return 'sent';}
-  catch{/* Never log: transport errors can contain the recipient or credentials. */return 'failed';}
+  catch(error){/* Log only the error code: transport messages can contain the recipient or credentials. */console.warn(`Welcome email not sent: ${mailFailureCode(error)}`);return 'failed';}
  }
  private admin(user:User){requireCapability(user,'STAFF_ADMIN');}
  async list(user:User,input:unknown){

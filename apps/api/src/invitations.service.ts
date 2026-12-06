@@ -6,7 +6,7 @@ import type { ZodType } from 'zod';
 import { accountProof } from './account-proof.js';
 import { requireCapability } from './permissions.js';
 import { canonical, digest, passwordHash, verifyPassword } from './security.js';
-import { decryptInvitation, encryptInvitation, type InvitationConfig } from './invitation-mail.js';
+import { decryptInvitation, encryptInvitation, type InvitationConfig, mailFailureCode } from './invitation-mail.js';
 function parse<T>(schema:ZodType<T>,input:unknown):T{const result=schema.safeParse(input);if(!result.success)throw new BadRequestException('Check invitation fields and password confirmation');return result.data;}
 const unavailable=()=>new BadRequestException('Invitation unavailable, expired or already used. Ask your Admin for a new invitation, or sign in if you already accepted it.');
 export class InvitationsService {
@@ -86,7 +86,7 @@ export class InvitationsService {
    return tx.invitationMail.update({where:{invitationId:i.id},data:{leaseId,leaseUntil:new Date(Date.now()+60000),attempts:{increment:1}}});
   });
   if(!claim?.encryptedPayload)return false;let sent=false;
-  try{const message=decryptInvitation(claim.encryptedPayload,this.config!.key);if((message.deliveryMode??'isolated')!==this.config!.transport.mode)throw new Error('Delivery mode changed');await this.config!.transport.send(message);sent=true;}catch{/* Never log transport error: it can contain recipient credentials or links. */}
+  try{const message=decryptInvitation(claim.encryptedPayload,this.config!.key);if((message.deliveryMode??'isolated')!==this.config!.transport.mode)throw new Error('Delivery mode changed');await this.config!.transport.send(message);sent=true;}catch(error){/* Log only the error code: transport messages can contain recipients or links. */console.warn(`Invitation email not sent (attempt ${claim.attempts} of 5): ${mailFailureCode(error)}`);}
   await this.db.$transaction(async tx=>{
    await this.lock(tx);const current=await tx.invitationMail.findUnique({where:{invitationId:claim.invitationId}});if(current?.leaseId!==leaseId||current.status!=='PENDING')return;
    await tx.invitationMail.update({where:{invitationId:claim.invitationId},data:{status:sent?'SENT':claim.attempts>=5?'FAILED':'PENDING',...(sent||claim.attempts>=5?{encryptedPayload:null}:{}),leaseId:null,leaseUntil:null,availableAt:new Date(Date.now()+60000*2**claim.attempts),updatedAt:new Date()}});

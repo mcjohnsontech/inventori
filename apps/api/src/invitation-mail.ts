@@ -32,8 +32,15 @@ function check(env:NodeJS.ProcessEnv):{config?:InvitationConfig;problem?:string}
  if(url.protocol!=='https:'||['localhost','127.0.0.1','[::1]','0.0.0.0'].includes(url.hostname))return off('APP_PUBLIC_URL must be a public https address');
  const settings=z.object({host:z.string().regex(/^[a-zA-Z0-9.-]+$/).max(253),user:z.string().min(1).max(320),password:z.string().min(1).max(1000),from:z.email().max(254)}).safeParse({host:env.SMTP_HOST??'smtp-relay.brevo.com',user:env.SMTP_USER,password:env.SMTP_PASSWORD,from:env.SMTP_FROM_ADDRESS});
  if(!settings.success){const names:Record<string,string>={host:'SMTP_HOST (a host name only, no "smtp://" or port)',user:'SMTP_USER',password:'SMTP_PASSWORD',from:'SMTP_FROM_ADDRESS (a plain address like name@example.com, no display name)'};const bad=[...new Set(settings.error.issues.map(i=>names[String(i.path[0])]))];return off(`Missing or invalid: ${bad.join(', ')}`);}
- if((env.SMTP_PORT??'587')!=='587')return off('SMTP_PORT must be "587"');
- return {config:{publicUrl,key,transport:new SmtpInvitationTransport({...settings.data,port:587,publicUrl}),worker:true}};
+ // 2525 is Brevo's alternative STARTTLS port for hosts (such as Render free) that block 587. TLS stays mandatory.
+ const port=env.SMTP_PORT??'587';if(port!=='587'&&port!=='2525')return off('SMTP_PORT must be "587" or "2525"');
+ return {config:{publicUrl,key,transport:new SmtpInvitationTransport({...settings.data,port:Number(port),publicUrl}),worker:true}};
+}
+/** A short, secret-free reason for a failed send: only an SMTP error code such as ETIMEDOUT or EAUTH. */
+export function mailFailureCode(error:unknown):string{
+ const code=(error as {code?:unknown})?.code,response=(error as {responseCode?:unknown})?.responseCode;
+ const name=typeof code==='string'&&/^E[A-Z]{2,20}$/.test(code)?code:'unknown';
+ return typeof response==='number'&&Number.isInteger(response)&&response>=200&&response<600?`${name} (${response})`:name;
 }
 export function encryptInvitation(message:InvitationMessage,key:Buffer){
  const iv=randomBytes(12),cipher=createCipheriv('aes-256-gcm',key,iv);
