@@ -3,7 +3,7 @@ import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { SMTPServer } from 'smtp-server';
 import { generate } from 'selfsigned';
-import { invitationConfig, type InvitationMessage } from '../../apps/api/src/invitation-mail.js';
+import { invitationConfig, invitationConfigProblem, type InvitationMessage } from '../../apps/api/src/invitation-mail.js';
 import { SmtpInvitationTransport } from '../../apps/api/src/smtp-invitation-transport.js';
 
 const password = randomBytes(24).toString('hex');
@@ -29,6 +29,17 @@ describe('SMTP invitation configuration', () => {
     expect(invitationConfig({...env(),SMTP_PORT:'465'})).toBeUndefined();
     expect(invitationConfig({...env(),SMTP_FROM_ADDRESS:'Sender <bad@fixture.test>'})).toBeUndefined();
     const config=invitationConfig(env());expect(config?.transport.mode).toBe('smtp');expect(config?.worker).toBe(true);
+  });
+  it('names the setting that keeps email off, never its value', () => {
+    expect(invitationConfigProblem(env())).toBeUndefined();
+    expect(invitationConfigProblem({...env(),INVITATION_TRANSPORT:undefined})).toContain('INVITATION_TRANSPORT');
+    expect(invitationConfigProblem({...env(),INVITATION_ENCRYPTION_KEY:'short'})).toContain('INVITATION_ENCRYPTION_KEY must be 32');
+    expect(invitationConfigProblem({...env(),SMTP_SENDER_VERIFIED:'0'})).toContain('SMTP_SENDER_VERIFIED');
+    expect(invitationConfigProblem({...env(),SMTP_FROM_ADDRESS:'Sender <bad@fixture.test>'})).toContain('SMTP_FROM_ADDRESS');
+    expect(invitationConfigProblem({...env(),SMTP_HOST:'smtp://relay:587'})).toContain('SMTP_HOST');
+    expect(invitationConfigProblem({...env(),SMTP_PORT:'465'})).toContain('SMTP_PORT');
+    const problem=invitationConfigProblem({...env(),SMTP_USER:'',SMTP_FROM_ADDRESS:'not-an-email'})??'';
+    expect(problem).toContain('SMTP_USER');expect(problem).not.toContain(password);expect(problem).not.toContain('not-an-email');
   });
   it('keeps isolated mode explicit and never enables live transport by default', () => {
     const config=invitationConfig({...env(),INVITATION_TRANSPORT:'isolated',APP_PUBLIC_URL:'http://127.0.0.1:3101/'});

@@ -14,18 +14,26 @@ export class IsolatedInvitationTransport implements InvitationTransport {
  async sendWelcome(message:WelcomeMessage){this.welcomes.push(message);if(this.welcomes.length>100)this.welcomes.shift();}
 }
 export type InvitationConfig = {publicUrl:string;key:Buffer;transport:InvitationTransport;worker?:boolean};
-export function invitationConfig(env:NodeJS.ProcessEnv=process.env):InvitationConfig|undefined{
- if(!['isolated','smtp'].includes(env.INVITATION_TRANSPORT??''))return;
+/** Why email is off, naming the setting but never its value. Undefined when email is configured. */
+export function invitationConfigProblem(env:NodeJS.ProcessEnv=process.env):string|undefined{return check(env).problem;}
+export function invitationConfig(env:NodeJS.ProcessEnv=process.env):InvitationConfig|undefined{return check(env).config;}
+function check(env:NodeJS.ProcessEnv):{config?:InvitationConfig;problem?:string}{
+ const off=(problem:string)=>({problem});
+ if(!['isolated','smtp'].includes(env.INVITATION_TRANSPORT??''))return off('INVITATION_TRANSPORT must be "smtp"');
  const encoded=env.INVITATION_ENCRYPTION_KEY,publicUrl=env.APP_PUBLIC_URL;
- if(!encoded||!publicUrl)return;
- const key=Buffer.from(encoded,'base64');if(key.length!==32||key.toString('base64')!==encoded)return;
- try{const url=new URL(publicUrl);if(!['https:','http:'].includes(url.protocol)||url.username||url.password||url.search||url.hash||url.pathname!=='/')return;}catch{return;}
- if(env.INVITATION_TRANSPORT==='isolated')return {publicUrl,key,transport:new IsolatedInvitationTransport(),worker:env.INVITATION_WORKER==='1'};
+ if(!encoded)return off('INVITATION_ENCRYPTION_KEY is missing');
+ if(!publicUrl)return off('APP_PUBLIC_URL is missing');
+ const key=Buffer.from(encoded,'base64');if(key.length!==32||key.toString('base64')!==encoded)return off('INVITATION_ENCRYPTION_KEY must be 32 random bytes in base64 (44 characters ending in "="), with no spaces or quotes');
+ try{const url=new URL(publicUrl);if(!['https:','http:'].includes(url.protocol)||url.username||url.password||url.search||url.hash||url.pathname!=='/')return off('APP_PUBLIC_URL must be a bare site address such as https://example.com/');}catch{return off('APP_PUBLIC_URL is not a valid address');}
+ if(env.INVITATION_TRANSPORT==='isolated')return {config:{publicUrl,key,transport:new IsolatedInvitationTransport(),worker:env.INVITATION_WORKER==='1'}};
  const url=new URL(publicUrl);
- if(env.INVITATION_LIVE_ENABLED!=='1'||env.SMTP_SENDER_VERIFIED!=='1'||url.protocol!=='https:'||['localhost','127.0.0.1','[::1]','0.0.0.0'].includes(url.hostname))return;
+ if(env.INVITATION_LIVE_ENABLED!=='1')return off('INVITATION_LIVE_ENABLED must be "1"');
+ if(env.SMTP_SENDER_VERIFIED!=='1')return off('SMTP_SENDER_VERIFIED must be "1"');
+ if(url.protocol!=='https:'||['localhost','127.0.0.1','[::1]','0.0.0.0'].includes(url.hostname))return off('APP_PUBLIC_URL must be a public https address');
  const settings=z.object({host:z.string().regex(/^[a-zA-Z0-9.-]+$/).max(253),user:z.string().min(1).max(320),password:z.string().min(1).max(1000),from:z.email().max(254)}).safeParse({host:env.SMTP_HOST??'smtp-relay.brevo.com',user:env.SMTP_USER,password:env.SMTP_PASSWORD,from:env.SMTP_FROM_ADDRESS});
- if(!settings.success||(env.SMTP_PORT??'587')!=='587')return;
- return {publicUrl,key,transport:new SmtpInvitationTransport({...settings.data,port:587,publicUrl}),worker:true};
+ if(!settings.success){const names:Record<string,string>={host:'SMTP_HOST (a host name only, no "smtp://" or port)',user:'SMTP_USER',password:'SMTP_PASSWORD',from:'SMTP_FROM_ADDRESS (a plain address like name@example.com, no display name)'};const bad=[...new Set(settings.error.issues.map(i=>names[String(i.path[0])]))];return off(`Missing or invalid: ${bad.join(', ')}`);}
+ if((env.SMTP_PORT??'587')!=='587')return off('SMTP_PORT must be "587"');
+ return {config:{publicUrl,key,transport:new SmtpInvitationTransport({...settings.data,port:587,publicUrl}),worker:true}};
 }
 export function encryptInvitation(message:InvitationMessage,key:Buffer){
  const iv=randomBytes(12),cipher=createCipheriv('aes-256-gcm',key,iv);
