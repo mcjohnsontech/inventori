@@ -4,6 +4,8 @@ import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import request from 'supertest';
 import { database } from '../../apps/api/src/database.js';
 import { createApp } from '../../apps/api/src/app.js';
+import { InsightReportsService } from '../../apps/api/src/insight-reports.service.js';
+import { reportFile } from '../../apps/api/src/report-export.js';
 import { shopToken } from './shop-fixture.js';
 const url = process.env.TEST_DATABASE_URL;
 if (!url || !new URL(url).pathname.endsWith('_test') || !['localhost', '127.0.0.1'].includes(new URL(url).hostname))
@@ -126,6 +128,20 @@ it('money report is Admin-only, admits missing costs, then values spend and stoc
     // It agrees with the existing valuation.
     expect(report.valuation).toEqual((await get('financial/report', admin).expect(200)).body.summary);
 });
+it('downloads follow the same roles, dates and filters as the reports on screen', async () => {
+    const download = (query: string, token?: string) => get('reports/export?' + query + '&' + range, token);
+    for (const query of ['report=summary&format=pdf', 'report=full&format=pdf']) { await download(query, production).expect(403); await request(app.getHttpServer()).get('/v1/reports/export?' + query + '&' + range).expect(401); }
+    for (const report of ['team', 'money']) for (const format of ['csv', 'pdf']) await download(`report=${report}&format=${format}`).expect(403);
+    const sheet = await download('report=deliveries&format=csv').expect(200);
+    expect(sheet.headers['content-type']).toBe('text/csv; charset=utf-8'); expect(sheet.headers['content-disposition']).toMatch(/^attachment; filename="dayari-deliveries-report-\d{4}-\d\d-\d\d-to-\d{4}-\d\d-\d\d\.csv"$/);
+    expect(sheet.text).toContain('Deliveries report'); expect(sheet.text).toContain('\r\nItems received,7,0\r\n'); expect(sheet.text).not.toContain('NGN');
+    const filtered = await download('report=deliveries&format=csv&sourceId=' + randomUUID()).expect(200); expect(filtered.text).toContain('\r\nItems received,0,0\r\n'); expect(filtered.text).toContain('Supplier: Unknown');
+    for (const report of ['summary', 'team', 'deliveries', 'money', 'production', 'quality', 'full']) { const file = await download(`report=${report}&format=pdf`, admin).expect(200).expect('Content-Type', 'application/pdf'); expect((file.body as Buffer).subarray(0, 5).toString()).toBe('%PDF-'); }
+    const service = new InsightReportsService(db, originId), titles = async (role: 'ADMIN' | 'MANAGER') => { const user = await db.user.findFirstOrThrow({ where: { role, membership: { is: { originId } } } }); return (await reportFile(service, user, { report: 'full', format: 'pdf', ...Object.fromEntries(new URLSearchParams(range)) })).file.parts.map(part => part.title); };
+    expect(await titles('ADMIN')).toEqual(['Summary', 'Team', 'Deliveries', 'Money', 'Production', 'Quality']); expect(await titles('MANAGER')).toEqual(['Summary', 'Deliveries', 'Production', 'Quality']);
+    for (const query of ['report=full&format=csv', 'report=other&format=pdf', 'report=summary&format=xls', 'report=summary', 'report=summary&format=csv&extra=1']) await download(query, admin).expect(400);
+    await get('reports/export?report=summary&format=csv&from=2026-03-02&to=2026-03-01').expect(400);
+}, 60000);
 it('exact reusable Order ID finds all sessions and units; case is preserved and grouping never completes others', async () => { const report = (await get('reports/orders?orderReference=' + encodeURIComponent(order)).expect(200)).body; expect(report.total).toBe(4); expect(report.sessions).toBe(2); expect(new Set(report.rows.map((row: any) => row.unitId))).toEqual(new Set(units.slice(0, 4).map(unit => unit.id))); expect(report.rows.find((row: any) => row.unitId === units[0]!.id)).toMatchObject({ state: 'C', originalReason: null, classifiedReason: 'SAMPLE', missingReasonStatus: 'RESOLVED' }); expect(report.rows.find((row: any) => row.unitId === units[2]!.id)).toMatchObject({ state: 'P', missingReasonStatus: 'PENDING' }); expect((await get('reports/orders?orderReference=' + encodeURIComponent(order.toLowerCase())).expect(200)).body.total).toBe(0); });
 it('validates filters, pagination and date bounds; foreign-origin records are excluded', async () => { for (const query of ['from=2026-02-30&to=2026-03-01', 'from=2026-03-02&to=2026-03-01', 'from=2020-01-01&to=2026-01-01', range + '&page=0', range + '&sourceId=invalid'])
     await get('reports/movements?' + query).expect(400); await get('reports/summary?' + range + '&type=ISSUE').expect(400); expect((await get('reports/movements?' + range + '&page=2').expect(200)).body.rows).toEqual([]); const foreign = randomUUID(); await db.originNode.create({ data: { id: foreign, mode: 'SHOP' } }); const other = await createApp(db, foreign, 'SHOP'); try {
@@ -157,7 +173,7 @@ it('acceptance-day uses Lagos midnight and never the backdated delivery date', a
 });
 it('report reads preserve stock, unit histories, commands, audit and outbox fingerprints', async () => { const tables = ['StockUnit', 'UnitState', 'UnitEvent', 'StockBalance', 'StockMovement', 'StockTransaction', 'AuditEvent', 'OutboxEvent', 'CommandResult', 'AuthorizationRequest', 'ProductionCompletion','DamageReview','DamageReviewLine']; const capture = async () => Promise.all(tables.map(async (table) => (await db.$queryRawUnsafe<{
     hash: string;
-}[]>(`SELECT md5(COALESCE(jsonb_agg(to_jsonb(t) ORDER BY to_jsonb(t)::text)::text,'')) hash FROM "${table}" t WHERE ${table === 'StockBalance' ? 't."lotId" IN (SELECT id FROM "StockLot" WHERE "originId"=$1::uuid)' : table === 'StockMovement' ? 't."batchId" IN (SELECT id FROM "DeliveryBatch" WHERE "originId"=$1::uuid)' : 't."originId"=$1::uuid'}`, originId))[0]!.hash)); const before = await capture(); await get('reports/overview?' + range).expect(200); await get('reports/team?' + range, admin).expect(200); await get('reports/money?' + range, admin).expect(200); await get('reports/deliveries?' + range).expect(200); await get('reports/production?' + range).expect(200); await get('reports/quality?' + range).expect(200); await get('reports/summary?' + range).expect(200); await get('reports/movements?' + range).expect(200); await get('reports/orders?orderReference=' + encodeURIComponent(order)).expect(200); expect(await capture()).toEqual(before); });
+}[]>(`SELECT md5(COALESCE(jsonb_agg(to_jsonb(t) ORDER BY to_jsonb(t)::text)::text,'')) hash FROM "${table}" t WHERE ${table === 'StockBalance' ? 't."lotId" IN (SELECT id FROM "StockLot" WHERE "originId"=$1::uuid)' : table === 'StockMovement' ? 't."batchId" IN (SELECT id FROM "DeliveryBatch" WHERE "originId"=$1::uuid)' : 't."originId"=$1::uuid'}`, originId))[0]!.hash)); const before = await capture(); await get('reports/export?report=full&format=pdf&' + range, admin).expect(200); await get('reports/overview?' + range).expect(200); await get('reports/team?' + range, admin).expect(200); await get('reports/money?' + range, admin).expect(200); await get('reports/deliveries?' + range).expect(200); await get('reports/production?' + range).expect(200); await get('reports/quality?' + range).expect(200); await get('reports/summary?' + range).expect(200); await get('reports/movements?' + range).expect(200); await get('reports/orders?orderReference=' + encodeURIComponent(order)).expect(200); expect(await capture()).toEqual(before); });
 
 it('shared parent variants retain independent supplier SKUs and source-filtered period quantities',async()=>{
  const registry=await db.locationRegistry.findFirstOrThrow({where:{code:'LG'}}),original=await db.supplierVariantSku.findUniqueOrThrow({where:{id:skuId}});

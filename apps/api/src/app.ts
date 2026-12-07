@@ -2,6 +2,7 @@ import { FinancialService } from './financial.service.js';
 import { ClosingService } from './closing.service.js';
 import { OrdersService } from './orders.service.js';
 import { CountsService } from './counts.service.js';
+import { exportReport } from './report-export.js';
 import { InsightReportsService } from './insight-reports.service.js';
 import { CompletionsService } from './completions.service.js';
 import { AuthorizationRequestsService } from './authorization-requests.service.js';
@@ -60,6 +61,7 @@ class ApiController {
   @Get('reports/quality') async qualityReport(@Headers('authorization') auth:string|undefined,@Query() query:unknown){return this.reports.quality(await this.service.actor(this.token(auth)),query);}
   @Get('reports/deliveries') async deliveriesReport(@Headers('authorization') auth:string|undefined,@Query() query:unknown){return this.reports.deliveries(await this.service.actor(this.token(auth)),query);}
   @Get('reports/money') async moneyReport(@Headers('authorization') auth:string|undefined,@Query() query:unknown){return this.reports.money(await this.service.actor(this.token(auth)),query);}
+  @Get('reports/export') async exportReport(@Headers('authorization') auth:string|undefined,@Query() query:unknown,@Res() reply:FastifyReply){const file=await exportReport(this.reports,await this.service.actor(this.token(auth)),query);return reply.type(file.type).header('Content-Disposition',`attachment; filename="${file.name}"`).send(file.bytes);}
   @Get('reports/movements') async movementReport(@Headers('authorization') auth:string|undefined,@Query() query:unknown){return this.reports.movements(await this.service.actor(this.token(auth)),query);}
   @Get('reports/summary') async periodReport(@Headers('authorization') auth:string|undefined,@Query() query:unknown){return this.reports.summary(await this.service.actor(this.token(auth)),query);}
   @Get('reports/orders') async orderReport(@Headers('authorization') auth:string|undefined,@Query() query:unknown){return this.reports.orders(await this.service.actor(this.token(auth)),query);}

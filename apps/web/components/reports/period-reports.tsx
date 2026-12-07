@@ -1,16 +1,17 @@
 'use client';
 import { useState } from 'react';
-import type { Catalogue } from '@dayari/contracts';
+import { reportTabs, type Catalogue, type ReportTab } from '@dayari/contracts';
 import { Button, ErrorNotice, Field, Input, Select } from '../ui';
 import { DeliveriesReportView } from './deliveries-report';
 import { MoneyReportView } from './money-report';
 import { ProductionReportView } from './production-report';
 import { QualityReportView } from './quality-report';
+import { ReportDownloads } from './report-downloads';
 import { SummaryReportView } from './report-summary';
 import { TeamReportView } from './team-report';
 
-export const periodTabs = { summary: 'Summary', team: 'Team', deliveries: 'Deliveries', money: 'Money', production: 'Production', quality: 'Quality' } as const;
-export type PeriodTab = keyof typeof periodTabs;
+export const periodTabs = reportTabs;
+export type PeriodTab = ReportTab;
 export const isPeriodTab = (value: string): value is PeriodTab => value in periodTabs;
 
 /** Reports that share one set of dates and filters, so switching tabs keeps them. */
@@ -36,6 +37,7 @@ export function PeriodReports({ tab, catalogue, today, from: start }: { tab: Per
             return <Button key={preset.label} type="button" size="compact" variant="secondary" aria-pressed={selected} className={selected ? 'border-brand text-brand' : undefined} onClick={() => { setFrom(preset.from); setTo(today); }}>{preset.label}</Button>;
           })}
         </div>
+        <ReportDownloads tab={tab} query={query} />
       </div>
       {invalid ? <ErrorNotice message={invalid} /> : null}
       {tab === 'summary' ? <SummaryReportView query={query} /> : null}

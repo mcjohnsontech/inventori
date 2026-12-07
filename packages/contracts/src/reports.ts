@@ -6,6 +6,9 @@ const range = { from: date, to: date, productId: id.optional(), sourceId: id.opt
 export const reportQuerySchema = z.object({ ...range, page, type: z.enum(['RECEIPT', 'ISSUE', 'DAMAGE', 'DISPOSITION', 'COMPLETE', 'RECOVERY', 'CORRECTION']).optional() }).strict().refine(value => value.to >= value.from && Date.parse(value.to + 'T00:00:00Z') - Date.parse(value.from + 'T00:00:00Z') <= 365 * 86400000, 'Choose up to 366 business dates in chronological order');
 /** Reports summary (owner approved 7 Dec 2026): headline item counts, the previous period and a daily series. */
 export const reportOverviewQuerySchema = z.object({ from: date, to: date, productId: id.optional(), sourceId: id.optional() }).strict().refine(value => value.to >= value.from && Date.parse(value.to + 'T00:00:00Z') - Date.parse(value.from + 'T00:00:00Z') <= 365 * 86400000, 'Choose up to 366 business dates in chronological order').refine(value => value.from >= '2000-01-01', 'Choose dates from the year 2000 onwards');
+export const reportTabs = { summary: 'Summary', team: 'Team', deliveries: 'Deliveries', money: 'Money', production: 'Production', quality: 'Quality' } as const;
+export type ReportTab = keyof typeof reportTabs;
+export const reportExportSchema = z.object({ report: z.enum(['summary', 'team', 'deliveries', 'money', 'production', 'quality', 'full']), format: z.enum(['csv', 'pdf']) }).strict().refine(value => value.report !== 'full' || value.format === 'pdf', 'The full report is available as a PDF');
 export const orderInvestigationSchema = z.object({ orderReference: z.string().trim().min(1).max(120), page }).strict();
 export type ReportQuery = z.infer<typeof reportQuerySchema>;
 export type ReportFreshness = {
