@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { Valuation } from './financial.js';
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(value => value >= '0001-01-01' && Number.isFinite(Date.parse(value + 'T00:00:00Z')) && new Date(value + 'T00:00:00Z').toISOString().slice(0, 10) === value, 'Enter a valid business date');
 const page = z.coerce.number().int().min(1).max(1000000).default(1), id = z.uuid().transform(value => value.toLowerCase());
 const range = { from: date, to: date, productId: id.optional(), sourceId: id.optional(), skuId: id.optional() };
@@ -56,6 +57,25 @@ export type QualityReport = ReportPeriod & {
     products: QualityGroup[];
     decisions: { outcome: string; items: string }[];
     counts: { status: string; counts: string }[];
+};
+export type DeliveryTotals = { deliveries: string; received: string; arrivedDamaged: string; suppliers: string };
+export type DeliveryGroup = { id: string; name: string; deliveries: string; received: string; arrivedDamaged: string; lastReceivedAt: string };
+export type DeliveriesReport = ReportPeriod & { current: DeliveryTotals; previous: DeliveryTotals; days: { day: string; received: string; arrivedDamaged: string }[]; suppliers: DeliveryGroup[]; products: DeliveryGroup[] };
+/**
+ * Admin only. spend covers items received in the period; the stock figures are taken at the end
+ * of the period. In `previous`, spend covers the period before and the stock figures are at the
+ * start of this one. Null stock figures mean no item has the prices needed.
+ */
+export type MoneyTotals = { received: string; costedItems: string; spend: string; stockValue: string | null; possibleProfit: string | null; damagedCost: string | null };
+export type MoneyReport = ReportPeriod & {
+    current: MoneyTotals;
+    previous: MoneyTotals;
+    days: { day: string; spendKobo: string }[];
+    valuation: Valuation;
+    /** Delivery lines with no cost yet, whatever the dates chosen. */
+    missingCostLines: string;
+    suppliers: { id: string; name: string; received: string; costedItems: string; spend: string }[];
+    products: (Valuation & { id: string; name: string })[];
 };
 export type MovementReportRow = {
     id: string;

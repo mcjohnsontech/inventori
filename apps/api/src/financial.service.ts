@@ -9,6 +9,27 @@ export async function hasFinancialSchema(db:Prisma.TransactionClient){const [row
 export async function hasPricingUpgrade(db:Prisma.TransactionClient){const [row]=await db.$queryRaw<{ready:boolean}[]>`SELECT to_regclass('"ProductSellingPrice"') IS NOT NULL AND EXISTS(SELECT 1 FROM information_schema.columns WHERE table_name='PurchaseCost' AND column_name='enteredLater') AS ready`;return row!.ready;}
 function parse<T>(schema:{safeParse:(v:unknown)=>{success:boolean;data?:T;error?:{issues:{message:string}[]}}},v:unknown):T {const r=schema.safeParse(v);if(!r.success)throw new BadRequestException(r.error!.issues.map(i=>i.message).join('. '));return r.data!;}
 type Tx=Prisma.TransactionClient;
+/** Stock, cost and selling price of each received lot at a cutoff. `scope` may use l, s, src and sup. */
+export async function financialLots(tx:Tx,scope:Prisma.Sql,cutoff:Prisma.Sql):Promise<FinancialLot[]>{
+   // One row per lot. Ledger quantities are authoritative for BOTH legacy and serialized lots;
+   // StockUnit rows are never added to the same quantities. A cost entered later counts from
+   // when it was entered, so earlier reports are reproducible. The selling price is the
+   // variant's own price if it has one, otherwise the product price (owner decision 26 Nov 2026).
+   return tx.$queryRaw<FinancialLot[]>(Prisma.sql`
+    SELECT l.id AS "lotId",li.code AS "lotCode",rl.id AS "receiptLineId",r.id AS "receiptId",s.id AS "skuId",s."fullCode",p.id AS "productId",p.name AS "productName",v.id AS "variantId",v.name AS "variantName",sup.id AS "supplierId",sup.name AS "supplierName",b."publicCode" AS "batchCode",to_char(b."deliveredOn",'YYYY-MM-DD') AS "deliveredOn",b."acceptedAt"::text AS "acceptedAt",
+    coalesce(bal.u,0)::text AS usable,coalesce(bal.d,0)::text AS damaged,c.amount::text AS "unitCost",c."zeroReason",coalesce(c."enteredLater",false) AS "costEnteredLater",
+    coalesce(vp.amount,pp.amount)::text AS "sellingPrice",CASE WHEN vp.amount IS NOT NULL THEN 'VARIANT' WHEN pp.amount IS NOT NULL THEN 'PRODUCT' END AS "priceSource"
+    FROM "StockLot" l JOIN "ReceiptLine" rl ON rl."lotId"=l.id JOIN "Receipt" r ON r.id=rl."receiptId" JOIN "DeliveryBatch" b ON b.id=l."batchId"
+    JOIN "SupplierVariantSku" s ON s.id=l."skuId" JOIN "Variant" v ON v.id=s."variantId" JOIN "Product" p ON p.id=s."productId"
+    JOIN "SupplierSource" src ON src.id=l."sourceId" JOIN "Supplier" sup ON sup.id=src."supplierId" LEFT JOIN "LotPublicIdentity" li ON li."lotId"=l.id
+    LEFT JOIN "PurchaseCost" c ON c."receiptLineId"=rl.id AND c."recordedAt"<${cutoff}
+    LEFT JOIN LATERAL(SELECT sum((CASE WHEN m."toState"='U' THEN m.quantity ELSE 0 END)-(CASE WHEN m."fromState"='U' THEN m.quantity ELSE 0 END)) AS u,
+    sum((CASE WHEN m."toState"='D' THEN m.quantity ELSE 0 END)-(CASE WHEN m."fromState"='D' THEN m.quantity ELSE 0 END)) AS d
+    FROM "StockMovement" m JOIN "StockTransaction" t ON t.id=m."transactionId" WHERE m."lotId"=l.id AND t."recordedAt"<${cutoff}) bal ON true
+    LEFT JOIN LATERAL(SELECT amount FROM "SellingPrice" sp WHERE sp."variantId"=v.id AND sp."originId"=l."originId" AND sp."recordedAt"<${cutoff} ORDER BY sp."originSequence" DESC LIMIT 1) vp ON true
+    LEFT JOIN LATERAL(SELECT amount FROM "ProductSellingPrice" pr WHERE pr."productId"=p.id AND pr."originId"=l."originId" AND pr."recordedAt"<${cutoff} ORDER BY pr."originSequence" DESC LIMIT 1) pp ON true
+    WHERE ${scope} AND b."acceptedAt"<${cutoff} ORDER BY b."acceptedAt" DESC,l.id`);
+}
 type CommandContext={tx:Tx;actor:User;commandId:string;sequence:bigint};
 export class FinancialService {
  constructor(readonly db:PrismaClient,readonly originId:string,readonly mode:string){}
@@ -121,24 +142,7 @@ export class FinancialService {
    const [clock]=await tx.$queryRaw<{now:Date}[]>`SELECT statement_timestamp() AS now`;
    const cutoff=q.to?Prisma.sql`LEAST(${clock!.now}::timestamptz,((${q.to}::date+1)::timestamp AT TIME ZONE 'Africa/Lagos'))`:Prisma.sql`${clock!.now}::timestamptz`;
    const scope=Prisma.sql`l."originId"=${this.originId}::uuid ${q.productId?Prisma.sql`AND s."productId"=${q.productId}::uuid`:Prisma.empty} ${q.variantId?Prisma.sql`AND s."variantId"=${q.variantId}::uuid`:Prisma.empty} ${q.supplierId?Prisma.sql`AND sup.id=${q.supplierId}::uuid`:Prisma.empty} ${q.lotId?Prisma.sql`AND l.id=${q.lotId}::uuid`:Prisma.empty}`;
-   // One row per lot. Ledger quantities are authoritative for BOTH legacy and serialized lots;
-   // StockUnit rows are never added to the same quantities. A cost entered later counts from
-   // when it was entered, so earlier reports are reproducible. The selling price is the
-   // variant's own price if it has one, otherwise the product price (owner decision 26 Nov 2026).
-   const lots=await tx.$queryRaw<FinancialLot[]>(Prisma.sql`
-    SELECT l.id AS "lotId",li.code AS "lotCode",rl.id AS "receiptLineId",r.id AS "receiptId",s.id AS "skuId",s."fullCode",p.id AS "productId",p.name AS "productName",v.id AS "variantId",v.name AS "variantName",sup.id AS "supplierId",sup.name AS "supplierName",b."publicCode" AS "batchCode",to_char(b."deliveredOn",'YYYY-MM-DD') AS "deliveredOn",b."acceptedAt"::text AS "acceptedAt",
-    coalesce(bal.u,0)::text AS usable,coalesce(bal.d,0)::text AS damaged,c.amount::text AS "unitCost",c."zeroReason",coalesce(c."enteredLater",false) AS "costEnteredLater",
-    coalesce(vp.amount,pp.amount)::text AS "sellingPrice",CASE WHEN vp.amount IS NOT NULL THEN 'VARIANT' WHEN pp.amount IS NOT NULL THEN 'PRODUCT' END AS "priceSource"
-    FROM "StockLot" l JOIN "ReceiptLine" rl ON rl."lotId"=l.id JOIN "Receipt" r ON r.id=rl."receiptId" JOIN "DeliveryBatch" b ON b.id=l."batchId"
-    JOIN "SupplierVariantSku" s ON s.id=l."skuId" JOIN "Variant" v ON v.id=s."variantId" JOIN "Product" p ON p.id=s."productId"
-    JOIN "SupplierSource" src ON src.id=l."sourceId" JOIN "Supplier" sup ON sup.id=src."supplierId" LEFT JOIN "LotPublicIdentity" li ON li."lotId"=l.id
-    LEFT JOIN "PurchaseCost" c ON c."receiptLineId"=rl.id AND c."recordedAt"<${cutoff}
-    LEFT JOIN LATERAL(SELECT sum((CASE WHEN m."toState"='U' THEN m.quantity ELSE 0 END)-(CASE WHEN m."fromState"='U' THEN m.quantity ELSE 0 END)) AS u,
-    sum((CASE WHEN m."toState"='D' THEN m.quantity ELSE 0 END)-(CASE WHEN m."fromState"='D' THEN m.quantity ELSE 0 END)) AS d
-    FROM "StockMovement" m JOIN "StockTransaction" t ON t.id=m."transactionId" WHERE m."lotId"=l.id AND t."recordedAt"<${cutoff}) bal ON true
-    LEFT JOIN LATERAL(SELECT amount FROM "SellingPrice" sp WHERE sp."variantId"=v.id AND sp."originId"=l."originId" AND sp."recordedAt"<${cutoff} ORDER BY sp."originSequence" DESC LIMIT 1) vp ON true
-    LEFT JOIN LATERAL(SELECT amount FROM "ProductSellingPrice" pr WHERE pr."productId"=p.id AND pr."originId"=l."originId" AND pr."recordedAt"<${cutoff} ORDER BY pr."originSequence" DESC LIMIT 1) pp ON true
-    WHERE ${scope} AND b."acceptedAt"<${cutoff} ORDER BY b."acceptedAt" DESC,l.id`);
+   const lots=await financialLots(tx,scope,cutoff);
    const inScope=(q.supplierId||q.lotId)?Prisma.sql`SELECT s."variantId",s."productId" FROM "StockLot" l JOIN "SupplierVariantSku" s ON s.id=l."skuId" JOIN "SupplierSource" src ON src.id=l."sourceId" JOIN "Supplier" sup ON sup.id=src."supplierId" WHERE ${scope}`:null;
    const priceHistory=await tx.$queryRaw<PricePoint[]>(Prisma.sql`
     WITH h AS (

@@ -1,6 +1,7 @@
-import { BadRequestException } from '@nestjs/common';
+import { BadRequestException, ServiceUnavailableException } from '@nestjs/common';
 import { Prisma, type User } from '@prisma/client';
-import { reportOverviewQuerySchema, type ProductionReport, type ProductionTotals, type QualityGroup, type QualityReport, type QualityTotals, type ReportPeriod, type ReportQuery, type TeamReport, type TeamRow, type TeamTotals } from '@dayari/contracts';
+import { fromKobo, reportOverviewQuerySchema, valueInventory, type DeliveriesReport, type DeliveryGroup, type DeliveryTotals, type FinancialLot, type MoneyReport, type MoneyTotals, type ProductionReport, type ProductionTotals, type QualityGroup, type QualityReport, type QualityTotals, type ReportPeriod, type ReportQuery, type TeamReport, type TeamRow, type TeamTotals } from '@dayari/contracts';
+import { financialLots, hasFinancialSchema, hasPricingUpgrade } from './financial.service.js';
 import { requireCapability } from './permissions.js';
 import { ReportsService } from './reports.service.js';
 
@@ -15,7 +16,7 @@ const reportedDamaged = items(Prisma.sql`t.type='DAMAGE'`);
 const damagedAtWork = items(Prisma.sql`t.type='DAMAGE' AND m."fromState"='P'`);
 const total = (rows: TeamRow[], key: 'checkedOut' | 'finished' | 'damageReported' | 'missingReasons') => rows.reduce((sum, row) => sum + BigInt(row[key]), 0n).toString();
 
-/** Team, Production and Quality reports (owner approved 7 Dec 2026). Every method is read only. */
+/** Period reports (owner approved 7 Dec 2026). Every method is read only. */
 export class InsightReportsService extends ReportsService {
   private parse(input: unknown) {
     const parsed = reportOverviewQuerySchema.safeParse(input);
@@ -34,8 +35,8 @@ export class InsightReportsService extends ReportsService {
     }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead, timeout: 15000 });
   }
   /** Item counts for every date in the period, including days with no activity. */
-  private async daily<T extends Record<string, string>>(tx: Tx, q: ReportQuery, dates: string[], columns: Prisma.Sql, empty: T): Promise<(T & { day: string })[]> {
-    const rows = await tx.$queryRaw<(T & { day: string })[]>(Prisma.sql`SELECT (t."recordedAt" AT TIME ZONE 'Africa/Lagos')::date::text AS day,${columns} ${ledger} WHERE ${this.scope(q)} AND ${this.period(q)} GROUP BY (t."recordedAt" AT TIME ZONE 'Africa/Lagos')::date`);
+  private async daily<T extends Record<string, string>>(tx: Tx, q: ReportQuery, dates: string[], columns: Prisma.Sql, empty: T, joins = Prisma.empty): Promise<(T & { day: string })[]> {
+    const rows = await tx.$queryRaw<(T & { day: string })[]>(Prisma.sql`SELECT (t."recordedAt" AT TIME ZONE 'Africa/Lagos')::date::text AS day,${columns} ${ledger} ${joins} WHERE ${this.scope(q)} AND ${this.period(q)} GROUP BY (t."recordedAt" AT TIME ZONE 'Africa/Lagos')::date`);
     const byDay = new Map(rows.map((row) => [row.day, row]));
     return dates.map((day) => byDay.get(day) ?? { ...empty, day });
   }
@@ -65,6 +66,50 @@ export class InsightReportsService extends ReportsService {
       const rows = await people(q), previous = totals(await people(before));
       const days = await this.daily(tx, q, dates, Prisma.sql`${checkedOut} AS "checkedOut",${finished} AS finished,${reportedDamaged} AS damaged`, { checkedOut: '0', finished: '0', damaged: '0' });
       return { ...period, current: totals(rows), previous, days, people: rows.map(({ acted: _acted, ...row }) => row) };
+    });
+  }
+
+  async deliveries(user: User, input: unknown): Promise<DeliveriesReport> {
+    await this.allow(user);
+    return this.read(input, async ({ tx, q, before, dates, period }) => {
+      const supplier = Prisma.sql`JOIN "SupplierSource" src ON src.id=l."sourceId" JOIN "Supplier" supplier ON supplier.id=src."supplierId"`;
+      const totals = async (range: ReportQuery) => (await tx.$queryRaw<DeliveryTotals[]>(Prisma.sql`SELECT count(DISTINCT t.id)::text AS deliveries,${received} AS received,${arrivedDamaged} AS "arrivedDamaged",count(DISTINCT supplier.id)::text AS suppliers ${ledger} ${supplier} WHERE t.type='RECEIPT' AND ${this.scope(q)} AND ${this.period(range)}`))[0]!;
+      const grouped = async (id: Prisma.Sql, name: Prisma.Sql, joins: Prisma.Sql): Promise<DeliveryGroup[]> => (await tx.$queryRaw<(Omit<DeliveryGroup, 'lastReceivedAt'> & { last: Date })[]>(Prisma.sql`SELECT ${id} AS id,${name} AS name,count(DISTINCT t.id)::text AS deliveries,${received} AS received,${arrivedDamaged} AS "arrivedDamaged",max(t."recordedAt") AS last ${ledger} ${joins} WHERE t.type='RECEIPT' AND ${this.scope(q)} AND ${this.period(q)} GROUP BY ${id},${name} ORDER BY sum(m.quantity) DESC,${name},${id}`)).map(({ last, ...row }) => ({ ...row, lastReceivedAt: last.toISOString() }));
+      const current = await totals(q), previous = await totals(before);
+      const days = await this.daily(tx, q, dates, Prisma.sql`${received} AS received,${arrivedDamaged} AS "arrivedDamaged"`, { received: '0', arrivedDamaged: '0' });
+      const suppliers = await grouped(Prisma.sql`supplier.id`, Prisma.sql`supplier.name`, supplier);
+      const products = await grouped(Prisma.sql`p.id`, Prisma.sql`p.name`, Prisma.sql`JOIN "Product" p ON p.id=s."productId"`);
+      return { ...period, current, previous, days, suppliers, products };
+    });
+  }
+
+  /** Admin only. Sales are not recorded, so nothing here is revenue or actual profit. */
+  async money(user: User, input: unknown): Promise<MoneyReport> {
+    requireCapability(user, 'FINANCIAL_READ');
+    await this.allow(user);
+    if (!await hasFinancialSchema(this.db) || !await hasPricingUpgrade(this.db)) throw new ServiceUnavailableException('Money reports require the separately approved financial database upgrade.');
+    return this.read(input, async ({ tx, q, before, dates, period }) => {
+      // Spend uses every cost known now, so a cost added later still counts on the day the items came in.
+      const cost = Prisma.sql`LEFT JOIN "PurchaseCost" cost ON cost."receiptLineId"=m."receiptLineId"`;
+      const spendKobo = Prisma.sql`(COALESCE(sum(m.quantity*cost.amount) FILTER(WHERE t.type='RECEIPT'),0)*100)::numeric(40,0)::text`;
+      const spending = Prisma.sql`${received} AS received,${items(Prisma.sql`t.type='RECEIPT' AND cost.amount IS NOT NULL`)} AS "costedItems",${spendKobo} AS "spendKobo"`;
+      type Spend = { received: string; costedItems: string; spendKobo: string };
+      const spent = async (range: ReportQuery) => (await tx.$queryRaw<Spend[]>(Prisma.sql`SELECT ${spending} ${ledger} ${cost} WHERE t.type='RECEIPT' AND ${this.scope(q)} AND ${this.period(range)}`))[0]!;
+      const naira = <T extends Spend>({ spendKobo: value, ...row }: T) => ({ ...row, spend: fromKobo(BigInt(value)) });
+      const midnight = (day: Prisma.Sql) => Prisma.sql`LEAST(${period.asOf}::timestamptz,((${day})::timestamp AT TIME ZONE 'Africa/Lagos'))`;
+      const lots = await financialLots(tx, this.scope(q), midnight(Prisma.sql`${q.to}::date+1`));
+      const valuation = valueInventory(lots), opening = valueInventory(await financialLots(tx, this.scope(q), midnight(Prisma.sql`${q.from}::date`)));
+      const totals = (spend: Spend, stock: typeof valuation): MoneyTotals => ({ ...naira(spend), stockValue: stock.usableCostValue, possibleProfit: stock.potentialGrossProfit, damagedCost: stock.damagedCostExposure });
+      const current = totals(await spent(q), valuation), previous = totals(await spent(before), opening);
+      const days = await this.daily(tx, q, dates, Prisma.sql`${spendKobo} AS "spendKobo"`, { spendKobo: '0' }, cost);
+      const suppliers = (await tx.$queryRaw<(Spend & { id: string; name: string })[]>(Prisma.sql`SELECT supplier.id,supplier.name,${spending} ${ledger} ${cost} JOIN "SupplierSource" src ON src.id=l."sourceId" JOIN "Supplier" supplier ON supplier.id=src."supplierId" WHERE t.type='RECEIPT' AND ${this.scope(q)} AND ${this.period(q)} GROUP BY supplier.id,supplier.name ORDER BY sum(m.quantity*cost.amount) DESC NULLS LAST,supplier.name,supplier.id`)).map(naira);
+      const [missing] = await tx.$queryRaw<{ n: string }[]>(Prisma.sql`SELECT count(*)::text AS n FROM "ReceiptLine" rl JOIN "StockLot" l ON l.id=rl."lotId" JOIN "SupplierVariantSku" s ON s.id=l."skuId" WHERE ${this.scope(q)} AND NOT EXISTS(SELECT 1 FROM "PurchaseCost" c WHERE c."receiptLineId"=rl.id)`);
+      const byProduct = new Map<string, FinancialLot[]>();
+      for (const lot of lots) byProduct.set(lot.productId, [...(byProduct.get(lot.productId) ?? []), lot]);
+      const products = [...byProduct.entries()].map(([id, group]) => ({ id, name: group[0]!.productName, ...valueInventory(group) }))
+        .filter((row) => row.usableUnits !== '0' || row.damagedUnits !== '0')
+        .sort((a, b) => Number(b.usableCostValue ?? -1) - Number(a.usableCostValue ?? -1) || a.name.localeCompare(b.name));
+      return { ...period, current, previous, days, valuation, missingCostLines: missing!.n, suppliers, products };
     });
   }
 

@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { change, chartPoints, duration, elapsed, finishChange, rate, rateChange } from '../../apps/web/lib/report-summary.js';
+import { average, change, chartPoints, compactNaira, duration, elapsed, finishChange, rate, rateChange } from '../../apps/web/lib/report-summary.js';
 
 it('writes durations in plain units', () => {
   expect([0, 60, 2700, 3600, 12000, 86400, 187200].map(duration)).toEqual(['under 1 min', '1 min', '45 min', '1 h', '3 h 20 min', '1 d', '2 d 4 h']);
@@ -19,6 +19,8 @@ it('shows rates without dividing by zero', () => {
   expect(rateChange(['1', '5'], ['0', '0'], 'previous day', 'Nothing received')).toBe('No figure for the previous day');
   expect(rateChange(['0', '0'], ['1', '5'], 'previous day', 'Nothing received')).toBe('Nothing received');
   expect(duration(null)).toBe('—');
+  expect([average('7', '2'), average('4000', '2'), average('0', '0')]).toEqual(['3.5', '2,000', '—']);
+  expect([0, 100, 2000000, 150000000].map(compactNaira)).toEqual(['0', '1', '20K', '1.5M']);
   expect(elapsed('2026-12-07T10:00:00Z', '2026-12-07T11:30:00Z')).toBe('1 h 30 min');
 });
 it('charts days, and whole weeks for long periods, without losing items', () => {

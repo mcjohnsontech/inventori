@@ -2,12 +2,14 @@
 import { useState } from 'react';
 import type { Catalogue } from '@dayari/contracts';
 import { Button, ErrorNotice, Field, Input, Select } from '../ui';
+import { DeliveriesReportView } from './deliveries-report';
+import { MoneyReportView } from './money-report';
 import { ProductionReportView } from './production-report';
 import { QualityReportView } from './quality-report';
 import { SummaryReportView } from './report-summary';
 import { TeamReportView } from './team-report';
 
-export const periodTabs = { summary: 'Summary', team: 'Team', production: 'Production', quality: 'Quality' } as const;
+export const periodTabs = { summary: 'Summary', team: 'Team', deliveries: 'Deliveries', money: 'Money', production: 'Production', quality: 'Quality' } as const;
 export type PeriodTab = keyof typeof periodTabs;
 export const isPeriodTab = (value: string): value is PeriodTab => value in periodTabs;
 
@@ -38,6 +40,8 @@ export function PeriodReports({ tab, catalogue, today, from: start }: { tab: Per
       {invalid ? <ErrorNotice message={invalid} /> : null}
       {tab === 'summary' ? <SummaryReportView query={query} /> : null}
       {tab === 'team' ? <TeamReportView query={query} /> : null}
+      {tab === 'deliveries' ? <DeliveriesReportView query={query} /> : null}
+      {tab === 'money' ? <MoneyReportView query={query} /> : null}
       {tab === 'production' ? <ProductionReportView query={query} /> : null}
       {tab === 'quality' ? <QualityReportView query={query} /> : null}
     </section>

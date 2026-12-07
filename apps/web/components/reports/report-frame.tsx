@@ -17,7 +17,7 @@ export function Metrics({ items }: { items: MetricItem[] }) {
       {items.map(({ label, value, hint, icon }) => (
         <div key={label} role="group" aria-label={label} className={cn(card, 'min-w-0 p-4 sm:p-5')}>
           <span className="grid size-10 place-items-center rounded-xl bg-brand-tint text-brand"><Icon icon={icon} size={20} /></span>
-          <p className={cn('mt-4 flex min-h-9 items-center font-display leading-tight font-semibold text-ink', value.length > 7 ? 'text-xl' : 'text-3xl')}>{value}</p>
+          <p className={cn('mt-4 flex min-h-9 items-center font-display leading-tight font-semibold text-ink', value.length > 11 ? 'text-base [overflow-wrap:anywhere] sm:text-xl' : value.length > 7 ? 'text-xl' : 'text-3xl')}>{value}</p>
           <p className="mt-1 text-sm text-ink">{label}</p>
           <p className="mt-1 text-xs leading-5 text-grey-2">{hint}</p>
         </div>

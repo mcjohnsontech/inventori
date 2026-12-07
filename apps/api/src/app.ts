@@ -58,6 +58,8 @@ class ApiController {
   @Get('reports/team') async teamReport(@Headers('authorization') auth:string|undefined,@Query() query:unknown){return this.reports.team(await this.service.actor(this.token(auth)),query);}
   @Get('reports/production') async productionReport(@Headers('authorization') auth:string|undefined,@Query() query:unknown){return this.reports.production(await this.service.actor(this.token(auth)),query);}
   @Get('reports/quality') async qualityReport(@Headers('authorization') auth:string|undefined,@Query() query:unknown){return this.reports.quality(await this.service.actor(this.token(auth)),query);}
+  @Get('reports/deliveries') async deliveriesReport(@Headers('authorization') auth:string|undefined,@Query() query:unknown){return this.reports.deliveries(await this.service.actor(this.token(auth)),query);}
+  @Get('reports/money') async moneyReport(@Headers('authorization') auth:string|undefined,@Query() query:unknown){return this.reports.money(await this.service.actor(this.token(auth)),query);}
   @Get('reports/movements') async movementReport(@Headers('authorization') auth:string|undefined,@Query() query:unknown){return this.reports.movements(await this.service.actor(this.token(auth)),query);}
   @Get('reports/summary') async periodReport(@Headers('authorization') auth:string|undefined,@Query() query:unknown){return this.reports.summary(await this.service.actor(this.token(auth)),query);}
   @Get('reports/orders') async orderReport(@Headers('authorization') auth:string|undefined,@Query() query:unknown){return this.reports.orders(await this.service.actor(this.token(auth)),query);}

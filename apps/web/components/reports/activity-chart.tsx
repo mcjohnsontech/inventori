@@ -38,7 +38,17 @@ function Key({ color, dash }: { color: string; dash?: string }) {
   );
 }
 
-export function ActivityChart<K extends string>({ title = 'Activity over time', days, series }: { title?: string; days: ({ day: string } & Record<K, string>)[]; series: Series<K>[] }) {
+export function ActivityChart<K extends string>({ title = 'Activity over time', days, series, unit = 'Items', format = quantity, tick: tickLabel = (value) => value.toLocaleString('en-GB'), minimum = 1 }: {
+  title?: string;
+  days: ({ day: string } & Record<K, string>)[];
+  series: Series<K>[];
+  /** What the lines measure: "Items per day". */
+  unit?: string;
+  format?: (value: string) => string;
+  tick?: (value: number) => string;
+  /** The smallest top of the scale, so an empty chart has sensible labels. */
+  minimum?: number;
+}) {
   const box = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0), [active, setActive] = useState<number | null>(null);
   useEffect(() => {
@@ -49,10 +59,10 @@ export function ActivityChart<K extends string>({ title = 'Activity over time', 
   useEffect(() => setActive(null), [days]);
 
   const points = chartPoints<K>(days, series.map((line) => line.key)), last = points.length - 1;
-  const max = Math.max(1, ...points.flatMap((item) => series.map((line) => Number(item[line.key]))));
+  const max = Math.max(minimum, ...points.flatMap((item) => series.map((line) => Number(item[line.key]))));
   const step = niceStep(max), ceiling = Math.ceil(max / step) * step;
   const ticks = Array.from({ length: Math.round(ceiling / step) + 1 }, (_, index) => index * step);
-  const left = 16 + ceiling.toLocaleString('en-GB').length * 8;
+  const left = 16 + Math.max(...ticks.map((value) => tickLabel(value).length)) * 8;
   const x = (index: number) => (last ? left + (index / last) * (width - left - right) : (left + width - right) / 2);
   const y = (value: number) => top + (1 - value / ceiling) * (height - top - bottom);
   const every = Math.max(1, Math.ceil(points.length / Math.max(1, Math.floor((width - left) / 76))));
@@ -61,13 +71,15 @@ export function ActivityChart<K extends string>({ title = 'Activity over time', 
     const at = clientX - element.getBoundingClientRect().left;
     setActive(last ? Math.min(last, Math.max(0, Math.round(((at - left) / (width - left - right)) * last))) : 0);
   };
-  const tooltipLeft = (at: number) => Math.min(Math.max(0, at > width / 2 ? at - 204 : at + 12), Math.max(0, width - 192));
+  const tooltipLeft = (at: number) => Math.min(Math.max(0, at > width / 2 ? at - 220 : at + 12), Math.max(0, width - 208));
 
   return (
-    <Panel title={title} description={points.length < days.length ? 'Items per week' : 'Items per day'}>
-      <ul className="mb-4 flex flex-wrap gap-x-5 gap-y-2 text-xs text-grey-2">
-        {series.map((line) => <li key={line.key} className="flex items-center gap-2"><Key color={line.color} dash={line.dash} />{line.label}</li>)}
-      </ul>
+    <Panel title={title} description={points.length < days.length ? `${unit} per week` : `${unit} per day`}>
+      {series.length > 1 ? (
+        <ul className="mb-4 flex flex-wrap gap-x-5 gap-y-2 text-xs text-grey-2">
+          {series.map((line) => <li key={line.key} className="flex items-center gap-2"><Key color={line.color} dash={line.dash} />{line.label}</li>)}
+        </ul>
+      ) : null}
       <div ref={box} className="relative min-w-0">
         {width ? (
           <svg
@@ -96,7 +108,7 @@ export function ActivityChart<K extends string>({ title = 'Activity over time', 
             {ticks.map((tick) => (
               <g key={tick}>
                 <line x1={left} x2={width - right} y1={y(tick)} y2={y(tick)} stroke="#1b2019" strokeOpacity={tick ? 0.08 : 0.25} />
-                <text x={left - 8} y={y(tick) + 4} textAnchor="end" className="fill-grey-2 text-[11px]">{tick.toLocaleString('en-GB')}</text>
+                <text x={left - 8} y={y(tick) + 4} textAnchor="end" className="fill-grey-2 text-[11px]">{tickLabel(tick)}</text>
               </g>
             ))}
             {points.map((item, index) => (last - index) % every === 0 ? (
@@ -113,7 +125,7 @@ export function ActivityChart<K extends string>({ title = 'Activity over time', 
         ) : <div style={{ height }} />}
         <div
           role="status"
-          className={point ? 'pointer-events-none absolute top-2 z-10 w-48 rounded-xl border border-black/10 bg-white p-3 text-xs shadow-lg' : 'sr-only'}
+          className={point ? 'pointer-events-none absolute top-2 z-10 w-52 rounded-xl border border-black/10 bg-white p-3 text-xs shadow-lg' : 'sr-only'}
           style={point ? { left: tooltipLeft(x(active!)) } : undefined}
         >
           {point ? (
@@ -123,7 +135,7 @@ export function ActivityChart<K extends string>({ title = 'Activity over time', 
                 {series.map((line) => (
                   <li key={line.key} className="flex items-center gap-2">
                     <Key color={line.color} dash={line.dash} />
-                    <strong className="text-ink">{quantity(point[line.key])}</strong>{' '}
+                    <strong className="text-ink">{format(point[line.key])}</strong>{' '}
                     <span className="text-grey-2">{line.label}</span>
                   </li>
                 ))}
@@ -141,7 +153,7 @@ export function ActivityChart<K extends string>({ title = 'Activity over time', 
           emptyMessage="No activity in this period."
           columns={[
             { key: 'day', label: 'Date', mobileFullWidth: true, cell: (item: ChartPoint<K>) => label(item) },
-            ...series.map((line) => ({ key: line.key as string, label: line.label, align: 'right' as const, cell: (item: ChartPoint<K>) => quantity(item[line.key]) })),
+            ...series.map((line) => ({ key: line.key as string, label: line.label, align: 'right' as const, cell: (item: ChartPoint<K>) => format(item[line.key]) })),
           ]}
         />
       </Disclosure>

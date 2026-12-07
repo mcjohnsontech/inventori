@@ -43,6 +43,11 @@ export function rateChange(now: [string, string], before: [string, string], peri
   return previous === null ? `No figure for the ${period}` : `${percent(current)}, was ${percent(previous)} in the ${period}`;
 }
 
+/** "12.5", "40"; a dash when there is nothing to divide by. */
+export const average = (total: string, count: string) => (count === '0' ? '—' : Number((Number(total) / Number(count)).toFixed(1)).toLocaleString('en-GB'));
+/** Chart axis label for a kobo amount: "1.5M", "20K", "0". */
+export const compactNaira = (kobo: number) => new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 }).format(kobo / 100);
+
 export type ChartPoint<K extends string> = { day: string; end: string } & Record<K, string>;
 
 /** Long periods are grouped into weeks so the lines stay readable. */
