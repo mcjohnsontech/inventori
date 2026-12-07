@@ -38,8 +38,16 @@ function layout(line:UnitLabelLine,job:Pick<UnitLabelJob,'profile'>){
  const descriptor=shorten(`${line.content.productName} · ${line.content.variantName} · ${line.content.supplierName} / ${line.content.sourceName}`,descSize,mm(p.labelWidthMm-2*padding));
  return {qr,padding,tx,width,codeSize,skuSize,smallSize,descSize,sku,lot,descriptor,codeY:1.2,skuY:large?12:9.8,lotY:large?23:19,batchY:large?27:23,descY:large?35:27,warningY:p.labelHeightMm-4,warningHeight:3.2};
 }
+/** Code-only label: the code as large as the strip allows, one line of product name, and a cutting outline. */
+function codeLayout(line:UnitLabelLine,job:Pick<UnitLabelJob,'profile'>){
+ const p=job.profile,padding=2,codeSize=16,nameSize=6.5,damagedWidth=line.purpose==='DAMAGED_INTAKE'?12:0,codeWidth=mm(p.labelWidthMm-2*padding),nameWidth=mm(p.labelWidthMm-2*padding-(damagedWidth?damagedWidth+1:0));
+ if(measure(line.content.unitCode,'Bold',codeSize)>codeWidth)throw Error('The unit code does not fit this label');
+ const {productName,variantName}=line.content;
+ return {padding,codeSize,nameSize,damagedWidth,codeWidth,codeY:-0.9,nameY:6,nameWidth,name:shorten(variantName==='Default'?productName:`${productName} · ${variantName}`,nameSize,nameWidth)};
+}
+const check=(line:UnitLabelLine,job:Pick<UnitLabelJob,'profile'>)=>job.profile.codeOnly?codeLayout(line,job):layout(line,job);
 export function preflightUnitLabels(job:Pick<UnitLabelJob,'profile'|'lines'>){
- const plan=unitSheetPlan(job);for(const line of job.lines)layout(line,job);return plan;
+ const plan=unitSheetPlan(job);for(const line of job.lines)check(line,job);return plan;
 }
 function svg(qr:ReturnType<typeof qrGeometry>){
  let path='';for(let y=0;y<qr.modules;y++)for(let x=0;x<qr.modules;x++)if(qr.symbol.modules.get(y,x))path+=`M${x+4} ${y+4}h1v1h-1z`;
@@ -58,7 +66,7 @@ button.addEventListener('click',print);document.fonts.ready.then(async()=>{butto
 export function unitArtifactCsp(html:string){const hashes=[...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(match=>`'sha256-${createHash('sha256').update(match[1]!).digest('base64')}'`);return `default-src 'none'; script-src ${hashes.join(' ')||"'none'"}; style-src 'unsafe-inline'; font-src data:; img-src data:; connect-src 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'none'`;}
 export async function renderUnitLabels(job:PrintInput,artifactId:string,start:SheetStart){
  if(job.rendererVersion!==unitRendererVersion)throw Error('Restore the retained unit-label renderer before reconstruction');
- const plan=unitSheetPlan(job,start);for(const line of job.lines)layout(line,job);
+ const plan=unitSheetPlan(job,start);for(const line of job.lines)check(line,job);
  const doc=new PDFDocument({autoFirstPage:false,compress:true,info:{Title:'Dayari unit labels '+job.id,Creator:unitRendererVersion,CreationDate:new Date(job.createdAt),ModDate:new Date(job.createdAt)}});
  doc.registerFont('Regular',regular);doc.registerFont('Bold',bold);const buffers:Buffer[]=[];
  const done=new Promise<Buffer>((resolve,reject)=>{doc.on('data',data=>buffers.push(Buffer.from(data)));doc.on('end',()=>resolve(Buffer.concat(buffers)));doc.on('error',reject);});
@@ -67,7 +75,21 @@ export async function renderUnitLabels(job:PrintInput,artifactId:string,start:Sh
   for(let page=0;page<plan.pages;page++){
    doc.addPage({size:[mm(job.profile.pageWidthMm),mm(job.profile.pageHeightMm)],margin:0});
    for(const cell of plan.labels.filter(cell=>cell.sheet===page)){
-    const line=job.lines.find(line=>line.id===cell.line.id)!,l=layout(line,job),x=mm(cell.x),y=mm(cell.y);
+    const line=job.lines.find(line=>line.id===cell.line.id)!,x=mm(cell.x),y=mm(cell.y);
+    if(job.profile.codeOnly){
+     const c=codeLayout(line,job),damagedX=cell.width-c.padding-c.damagedWidth;
+     doc.lineWidth(0.4).strokeColor('#b5b5b5').rect(x,y,mm(cell.width),mm(cell.height)).stroke();
+     doc.fillColor('black').font('Bold').fontSize(c.codeSize).text(line.content.unitCode,x+mm(c.padding),y+mm(c.codeY),{width:c.codeWidth,lineBreak:false});
+     doc.font('Regular').fontSize(c.nameSize).text(c.name,x+mm(c.padding),y+mm(c.nameY),{width:c.nameWidth,lineBreak:false});
+     const parts=[`<div style="position:absolute;left:${c.padding}mm;top:${c.codeY}mm;font-size:${c.codeSize}pt;font-weight:700;white-space:pre">${escape(line.content.unitCode)}</div>`,`<div style="position:absolute;left:${c.padding}mm;top:${c.nameY}mm;font-size:${c.nameSize}pt;white-space:pre">${escape(c.name)}</div>`];
+     if(c.damagedWidth){
+      doc.rect(x+mm(damagedX),y+mm(6.1),mm(c.damagedWidth),mm(3.2)).fill();doc.fillColor('white').font('Bold').fontSize(6).text('DAMAGED',x+mm(damagedX),y+mm(6.25),{width:mm(c.damagedWidth),align:'center',lineBreak:false});
+      parts.push(`<div style="position:absolute;left:${damagedX}mm;top:6.1mm;width:${c.damagedWidth}mm;height:3.2mm;background:black;color:white;text-align:center;font-size:6pt;font-weight:700;line-height:3.2mm;print-color-adjust:exact;-webkit-print-color-adjust:exact">DAMAGED</div>`);
+     }
+     pages[page]!.push(`<section class="label" aria-label="Individual unit label" data-unit-code="${line.content.unitCode}" style="left:${cell.x}mm;top:${cell.y}mm;width:${cell.width}mm;height:${cell.height}mm;background:none;border:0.4pt solid #b5b5b5">${parts.join('')}</section>`);
+     continue;
+    }
+    const l=layout(line,job);
     doc.fillColor('white').rect(x,y,mm(cell.width),mm(cell.height)).fill();doc.fillColor('black');
     const unit=mm(l.qr.moduleMm);for(let row=0;row<l.qr.modules;row++)for(let col=0;col<l.qr.modules;col++)if(l.qr.symbol.modules.get(row,col))doc.rect(x+mm(l.padding)+(col+4)*unit,y+mm(2)+(row+4)*unit,unit,unit).fill();
     const elements=[`<div class="qr" style="left:${l.padding}mm;top:2mm;width:${l.qr.areaMm}mm;height:${l.qr.areaMm}mm">${svg(l.qr)}</div>`];

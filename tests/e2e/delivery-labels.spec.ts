@@ -34,13 +34,28 @@ test('a delivery shows its summary and prints all labels or one product’s, ins
   await details.locator('button[aria-haspopup="menu"]').click();
   await page.getByRole('menuitem', { name: new RegExp(book.product.name) }).click();
   await expect(details.getByText('3 items · 3 without a label', { exact: true })).toBeVisible();
+  // A small item such as a pen gets code-only labels, and the choice is remembered.
+  await details.getByRole('combobox', { name: 'Labels for', exact: true }).click(); await page.getByRole('option', { name: new RegExp(pen.product.name) }).click();
+  await expect(details.getByText('5 items · 5 without a label', { exact: true })).toBeVisible();
+  await details.getByRole('combobox', { name: 'Label size', exact: true }).click(); await page.getByRole('option', { name: 'Small item: code only (38 × 10 mm)', exact: true }).click();
+  await page.screenshot({ path: 'test-results/delivery-label-size.png' });
+  await details.getByRole('button', { name: 'Create 5 labels', exact: true }).click();
+  await expect(details.getByRole('region', { name: 'Print settings', exact: true })).toContainText('Small item: code only (38 × 10 mm) · 2 sheets', { timeout: 30000 });
+  await expect(details.getByRole('article', { name: /^Unit label/ })).toBeVisible();
+  await expect(details.getByRole('img', { name: /^QR for unit/ })).toHaveCount(0);
+  await page.screenshot({ path: 'test-results/delivery-code-label.png' });
+  const prepared = page.waitForResponse(r => new URL(r.url()).pathname.endsWith('/artifact') && r.request().method() === 'POST');
+  await details.getByRole('button', { name: 'Prepare print document', exact: true }).click();
+  const document = await (await prepared).json(); await page.request.get(document.pdfUrl).then(async file => { expect(file.status()).toBe(200); });
+  await details.getByRole('button', { name: 'Back to label selection', exact: true }).click();
+  await expect(details.getByText('5 items · every item has a label', { exact: true })).toBeVisible();
   // Switch to all products, then create the labels and reach the print view in the same drawer.
   await details.getByRole('combobox', { name: 'Labels for', exact: true }).click(); await page.getByRole('option', { name: 'All products', exact: true }).click();
-  await expect(details.getByText('8 items · 8 without a label', { exact: true })).toBeVisible();
+  await expect(details.getByText('8 items · 3 without a label', { exact: true })).toBeVisible();
   const created = page.waitForResponse(r => new URL(r.url()).pathname === '/api/unit-label-jobs' && r.request().method() === 'POST');
-  await details.getByRole('button', { name: 'Create 8 labels', exact: true }).click(); expect((await created).status()).toBe(201);
+  await details.getByRole('button', { name: 'Create 3 labels', exact: true }).click(); expect((await created).status()).toBe(201);
   await expect(details.getByRole('region', { name: 'Print settings', exact: true })).toBeVisible({ timeout: 30000 });
   await details.getByRole('button', { name: 'Back to label selection', exact: true }).click();
   await expect(details.getByText('8 items · every item has a label', { exact: true })).toBeVisible();
-  await expect(details.getByRole('list', { name: 'Label jobs for this delivery' })).toContainText('8 labels');
+  await expect(details.getByRole('list', { name: 'Label jobs for this delivery' })).toContainText('3 labels');
 });

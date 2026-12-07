@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { BadRequestException,ConflictException,ForbiddenException,NotFoundException,ServiceUnavailableException,UnprocessableEntityException } from '@nestjs/common';
 import { Prisma,type PrismaClient,type User } from '@prisma/client';
 import { z,type ZodType } from 'zod';
-import { encodeUnitQr,idempotencyKeySchema,sheetStartSchema,unitLabelHandoffSchema,unitLabelJobSchema,unitLabelOptionsSchema,unitLabelPreviewSchema,unitLabelProfiles,type LabelProfile,type UnitLabelContent,type UnitLabelJob,type UnitLabelLine,type UnitLabelOptions,type UnitLabelPreview, LIST_PAGE_SIZE } from '@dayari/contracts';
+import { defaultUnitLabelProfile,encodeUnitQr,idempotencyKeySchema,sheetStartSchema,unitLabelHandoffSchema,unitLabelJobSchema,unitLabelOptionsSchema,unitLabelPreviewSchema,unitLabelProfileSchema,unitLabelProfiles,type LabelProfile,type UnitLabelContent,type UnitLabelJob,type UnitLabelLine,type UnitLabelOptions,type UnitLabelPreview,type UnitLabelSet, LIST_PAGE_SIZE } from '@dayari/contracts';
 import { requireCapability } from './permissions.js';
 import { canonical,digest } from './security.js';
 import { preflightUnitLabels,renderUnitLabels,unitArtifactCsp,unitRendererVersion } from './unit-label-render.js';
@@ -25,6 +25,14 @@ export class UnitLabelsService {
   const rows=await tx.$queryRaw<Source[]>(Prisma.sql`SELECT ${this.sourceFields()} ${this.sourceSql()} AND u.id IN (${Prisma.join(ids.map(id=>Prisma.sql`${id}::uuid`))}) ORDER BY u.id`);
   if(rows.length!==ids.length)throw new NotFoundException('One or more selected units are unavailable in this shop');return rows;
  }
+ /** The label size each unit's product was last printed at, so small items stay small without being set again. */
+ private async lastSizes(tx:Tx,ids:string[]){
+  if(!ids.length)return new Map<string,string>();
+  const rows=await tx.$queryRaw<{unitId:string;profileId:string|null}[]>(Prisma.sql`WITH chosen AS (SELECT u.id,r.snapshot->>'productId' AS product FROM "StockUnit" u JOIN "ReceiptLine" r ON r.id=u."receiptLineId" WHERE u.id IN (${Prisma.join(ids.map(id=>Prisma.sql`${id}::uuid`))})),
+   latest AS (SELECT DISTINCT ON (r.snapshot->>'productId') r.snapshot->>'productId' AS product,j.profile->>'id' AS "profileId" FROM "UnitLabelLine" l JOIN "UnitLabelJob" j ON j.id=l."jobId" JOIN "ReceiptLine" r ON r.id=l."receiptLineId" WHERE j."originId"=${this.originId}::uuid AND r.snapshot->>'productId' IN (SELECT product FROM chosen) ORDER BY r.snapshot->>'productId',j."createdAt" DESC,j.id)
+   SELECT chosen.id AS "unitId",latest."profileId" FROM chosen LEFT JOIN latest USING(product)`);
+  return new Map(rows.map(row=>[row.unitId,unitLabelProfileSchema.safeParse(row.profileId).data??defaultUnitLabelProfile]));
+ }
  async options(user:User,input:unknown):Promise<UnitLabelOptions>{
   await this.allow(user);const query=parse(unitLabelOptionsSchema,input),pattern='%'+query.query.replace(/[\\%_]/g,'\\$&')+'%';
   return this.db.$transaction(async tx=>{
@@ -46,8 +54,10 @@ export class UnitLabelsService {
    const [receipt]=await tx.$queryRaw<{batchCode:string}[]>`SELECT b."publicCode" AS "batchCode" FROM "Receipt" r JOIN "DeliveryBatch" b ON b.id=r."batchId" WHERE r.id=${receiptId}::uuid AND b."originId"=${this.originId}::uuid`;
    if(!receipt)throw new NotFoundException('Delivery not found');
    const [count]=await tx.$queryRaw<{units:number;unlabelled:number}[]>`SELECT count(*)::int AS units,count(*) FILTER (WHERE c."unitId" IS NULL)::int AS unlabelled FROM "StockUnit" u JOIN "ReceiptLine" r ON r.id=u."receiptLineId" LEFT JOIN "UnitLabelClaim" c ON c."unitId"=u.id WHERE r."receiptId"=${receiptId}::uuid AND u."originId"=${this.originId}::uuid ${line}`;
-   const rows=await tx.$queryRaw<{id:string}[]>`SELECT u.id FROM "StockUnit" u JOIN "ReceiptLine" r ON r.id=u."receiptLineId" LEFT JOIN "UnitLabelClaim" c ON c."unitId"=u.id WHERE r."receiptId"=${receiptId}::uuid AND u."originId"=${this.originId}::uuid ${line} AND c."unitId" IS NULL ORDER BY r."lineNumber",u."unitCode" LIMIT 500`;
-   return {receiptId,receiptLineId:receiptLineId??null,batchCode:receipt.batchCode,units:count!.units,unlabelled:count!.unlabelled,unitIds:rows.map(row=>row.id)};
+   const rows=await tx.$queryRaw<{id:string;productName:string}[]>`SELECT u.id,r.snapshot->>'productName' AS "productName" FROM "StockUnit" u JOIN "ReceiptLine" r ON r.id=u."receiptLineId" LEFT JOIN "UnitLabelClaim" c ON c."unitId"=u.id WHERE r."receiptId"=${receiptId}::uuid AND u."originId"=${this.originId}::uuid ${line} AND c."unitId" IS NULL ORDER BY r."lineNumber",u."unitCode" LIMIT 500`;
+   const sizes=await this.lastSizes(tx,rows.map(row=>row.id)),sets:UnitLabelSet[]=[];
+   for(const row of rows){const profileId=sizes.get(row.id)!;let set=sets.find(set=>set.profileId===profileId);if(!set)sets.push(set={profileId,products:[],unitIds:[]});set.unitIds.push(row.id);if(!set.products.includes(row.productName))set.products.push(row.productName);}
+   return {sets,receiptId,receiptLineId:receiptLineId??null,batchCode:receipt.batchCode,units:count!.units,unlabelled:count!.unlabelled,unitIds:rows.map(row=>row.id)};
   },{isolationLevel:Prisma.TransactionIsolationLevel.RepeatableRead});
  }
  async readJob(tx:Tx,id:string):Promise<UnitLabelJob>{
@@ -60,8 +70,8 @@ export class UnitLabelsService {
  }
  async get(user:User,id:unknown){await this.allow(user);return this.readJob(this.db,parse(idempotencyKeySchema,id));}
  async previews(user:User,input:unknown):Promise<UnitLabelPreview[]>{
-  await this.allow(user);const {unitIds}=parse(unitLabelPreviewSchema,input),rows=await this.sources(this.db,unitIds),byId=new Map(rows.map(row=>[row.unitId,row]));
-  return unitIds.map(unitId=>{const row=byId.get(unitId)!;return {unitId,lotId:row.lotId,receiptLineId:row.receiptLineId,purpose:purpose(row.initialState),payload:encodeUnitQr(this.originId,unitId),content:row.content,currentState:row.currentState,claimedLineId:row.claimedLineId,claimedJobId:row.claimedJobId};});
+  await this.allow(user);const {unitIds}=parse(unitLabelPreviewSchema,input),rows=await this.sources(this.db,unitIds),byId=new Map(rows.map(row=>[row.unitId,row])),sizes=await this.lastSizes(this.db,unitIds);
+  return unitIds.map(unitId=>{const row=byId.get(unitId)!;return {unitId,lotId:row.lotId,receiptLineId:row.receiptLineId,purpose:purpose(row.initialState),payload:encodeUnitQr(this.originId,unitId),content:row.content,currentState:row.currentState,claimedLineId:row.claimedLineId,claimedJobId:row.claimedJobId,profileId:sizes.get(unitId)!};});
  }
  async requests(user:User,idInput:unknown,input:unknown){
   await this.allow(user);const id=parse(idempotencyKeySchema,idInput),{page}=parse(z.object({page:z.coerce.number().int().min(1).max(1_000_000).default(1)}).strict(),input);await this.readJob(this.db,id);
@@ -98,7 +108,7 @@ export class UnitLabelsService {
    profile=unitLabelProfiles.find(profile=>profile.id===body.profileId)!;const rows=await this.sources(this.db,body.unitIds),byId=new Map(rows.map(row=>[row.unitId,row]));
    lines=body.unitIds.map(unitId=>{const row=byId.get(unitId)!;return {id:randomUUID(),unitId,lotId:row.lotId,receiptLineId:row.receiptLineId,ordinal:0,purpose:purpose(row.initialState),payload:encodeUnitQr(this.originId,unitId),content:row.content,originalLineId:null};});
   }else{
-   const original=await this.readJob(this.db,body.originalJobId);profile=original.profile;originalJobId=original.id;reason=body.reason;
+   const original=await this.readJob(this.db,body.originalJobId);profile=body.profileId?unitLabelProfiles.find(profile=>profile.id===body.profileId)!:original.profile;originalJobId=original.id;reason=body.reason;
    if(original.rendererVersion!==unitRendererVersion)throw new ConflictException('The retained unit-label renderer is unavailable');
    lines=body.lineIds.map(lineId=>{const line=original.lines.find(line=>line.id===lineId);if(!line)throw new BadRequestException('Choose labels from the original print to reprint.');return {...line,id:randomUUID(),originalLineId:line.id};});
   }

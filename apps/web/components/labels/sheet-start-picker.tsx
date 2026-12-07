@@ -75,7 +75,7 @@ export function SheetStartPicker({
                 onClick={() =>
                   onChange({ ...value, [damaged ? 'damagedStartSlot' : 'startSlot']: n })
                 }
-                className={`min-h-6 rounded-sm border focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand disabled:cursor-not-allowed ${n === slot ? 'border-brand bg-brand/20' : n < slot ? 'border-dashed border-black/15 bg-black/[0.03]' : 'border-black/20 bg-white hover:bg-brand/10'}`}
+                className={`${profile.rows > 12 ? 'min-h-2.5' : 'min-h-6'} rounded-sm border focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand disabled:cursor-not-allowed ${n === slot ? 'border-brand bg-brand/20' : n < slot ? 'border-dashed border-black/15 bg-black/[0.03]' : 'border-black/20 bg-white hover:bg-brand/10'}`}
                 style={{ aspectRatio: `${cell.width}/${cell.height}` }}
               />
             );

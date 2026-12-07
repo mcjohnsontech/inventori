@@ -352,3 +352,9 @@ No migration. Receipt responses add `lines[].variantId` (from the existing line 
 - Step 2 (Team, Production, Quality): `GET /v1/reports/team` requires STAFF_ADMIN; `production` and `quality` use OPERATIONAL_STOCK. Finished items and missing reasons are credited to whoever checked the item out, since only Managers and Admins mark items finished. The arrival damage rate is items arrived damaged / items received in the period; later damage is counted separately. No migration.
 - Step 3 (Deliveries, Money): `GET /v1/reports/deliveries` uses OPERATIONAL_STOCK and carries no prices; `money` requires FINANCIAL_READ (Admin). Delivery spend is every item received, damaged included, times its cost, and counts costs added later on the day the items came in. Stock figures are at the end of the period, compared with its start, using the existing valuation query. The old Financial tab is renamed Costs & prices. No migration.
 - Step 4 (downloads): `GET /v1/reports/export` returns each tab as CSV or PDF, and a Full report PDF. It reuses the report methods, so roles, dates and filters match the screen: a Manager's Full report has no Team or Money. CSV cells that a spreadsheet could run as a formula are kept as text. Read only; no migration.
+
+## 7 December 2026 — Code-only labels for small items
+
+- CONFIRMED (owner): small items such as pens may carry a label with only the unit code and product name, no QR. Staff type the code instead of scanning. This is an exception to "each item's label has a QR"; unit identity, the saved QR payload and tracking are unchanged.
+- 38 × 10 mm, 135 per A4 sheet, with cutting outlines. Damaged arrivals still print on their own sheet, marked DAMAGED.
+- Each product remembers the size it was last printed at, read from its label jobs. Replacements may be printed at a different size. No migration.

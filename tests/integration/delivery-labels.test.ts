@@ -62,4 +62,22 @@ describe('delivery item totals and label progress', () => {
     expect(await row(receipt.id)).toMatchObject({ totalItems: '5', labelledUnits: 5, labelsPrinted: 3 });
     expect(await row(other.id)).toMatchObject({ labelsPrinted: 0 });
   });
+
+  // Owner approved 7 Dec 2026: small items such as pens get a code-only label, remembered per product.
+  it('remembers each product’s label size and can reprint at another size', async () => {
+    const small = 'unit-a4-38x10-code-v1', standard = 'unit-a4-70x35-v2';
+    const delivery = async (id: string) => (await get(`unit-label-options/delivery?receiptId=${id}`, manager).expect(200)).body;
+    const before = await delivery(other.id);
+    expect(before.sets).toEqual([{ profileId: standard, products: [other.lines[0].productName], unitIds: before.unitIds }]);
+    const job = (await send('unit-label-jobs', { kind: 'INITIAL', unitIds: [before.unitIds[0]], profileId: small }, manager).expect(201)).body;
+    expect(job.profile).toMatchObject({ id: small, codeOnly: true });
+    expect((await delivery(other.id)).sets).toMatchObject([{ profileId: small, unitIds: [before.unitIds[1]] }]);
+    expect((await send('unit-label-previews', { unitIds: [before.unitIds[1]] }, manager)).body[0].profileId).toBe(small);
+    const artifact = (await send(`unit-label-jobs/${job.id}/artifact`, {}, manager).expect(201)).body;
+    expect((await get(`unit-label-jobs/${job.id}/artifacts/${artifact.artifactId}.html`, manager).expect(200)).text).not.toContain('<svg');
+    const reprint = (await send('unit-label-jobs', { kind: 'REPRINT', originalJobId: job.id, lineIds: [job.lines[0].id], reason: 'Printed at the wrong size', profileId: standard }, manager).expect(201)).body;
+    expect(reprint.profile.id).toBe(standard);
+    expect(reprint.lines[0]).toMatchObject({ unitId: job.lines[0].unitId, payload: job.lines[0].payload });
+    await send('unit-label-jobs', { kind: 'REPRINT', originalJobId: job.id, lineIds: [job.lines[0].id], reason: 'Printed at the wrong size', profileId: 'other' }, manager).expect(400);
+  });
 });
