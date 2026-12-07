@@ -341,3 +341,11 @@ Owner feedback, 4 Dec 2026 (screenshots of Receive delivery review, label inspec
 5. As built: the drawer's Print tab uses individual item labels (consistent with the 24 Nov decision that item labels are the normal way to label stock). Per-product printing uses `GET /unit-label-options/delivery?receiptId=…&receiptLineId=…`. Shared batch labels remain on Print labels → "Print shared batch labels (advanced)". Receipts without item identities still print batch labels from the drawer.
 6. As built: "Needing a cost" on Deliveries shows one row per delivery with one form for all its products; each cost is still saved and confirmed per line, append-only and idempotent.
 No migration. Receipt responses add `lines[].variantId` (from the existing line snapshot).
+
+## 7 December 2026 — Reports page redesign
+
+- CONFIRMED (owner approved the brief): Reports gains Summary, Team, Deliveries, Money, Production, Quality and Records tabs, then CSV/PDF downloads, built in four steps. Reports stay read only.
+- CONFIRMED: the Team tab is Admin-only (it compares staff by name). Money stays Admin-only. Managers see everything else; Production still cannot open Reports.
+- CONFIRMED: headline cards total item quantities across products. This supersedes the milestone 10 boundary "no unlike-product quantity total" for the Summary only.
+- Step 1 (Summary): `GET /v1/reports/overview`. Damaged = arrived damaged + reported damaged. Time to finish = checkout to marked finished, for items finished in the period. The comparison is the equally long period immediately before. No migration. The tab is named Summary because the sidebar already has an Overview.
+- Sales are not recorded, so no report shows revenue or actual profit.

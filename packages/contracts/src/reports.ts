@@ -3,6 +3,8 @@ const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(value => value >= '0
 const page = z.coerce.number().int().min(1).max(1000000).default(1), id = z.uuid().transform(value => value.toLowerCase());
 const range = { from: date, to: date, productId: id.optional(), sourceId: id.optional(), skuId: id.optional() };
 export const reportQuerySchema = z.object({ ...range, page, type: z.enum(['RECEIPT', 'ISSUE', 'DAMAGE', 'DISPOSITION', 'COMPLETE', 'RECOVERY', 'CORRECTION']).optional() }).strict().refine(value => value.to >= value.from && Date.parse(value.to + 'T00:00:00Z') - Date.parse(value.from + 'T00:00:00Z') <= 365 * 86400000, 'Choose up to 366 business dates in chronological order');
+/** Reports summary (owner approved 7 Dec 2026): headline item counts, the previous period and a daily series. */
+export const reportOverviewQuerySchema = z.object({ from: date, to: date, productId: id.optional(), sourceId: id.optional() }).strict().refine(value => value.to >= value.from && Date.parse(value.to + 'T00:00:00Z') - Date.parse(value.from + 'T00:00:00Z') <= 365 * 86400000, 'Choose up to 366 business dates in chronological order').refine(value => value.from >= '2000-01-01', 'Choose dates from the year 2000 onwards');
 export const orderInvestigationSchema = z.object({ orderReference: z.string().trim().min(1).max(120), page }).strict();
 export type ReportQuery = z.infer<typeof reportQuerySchema>;
 export type ReportFreshness = {
@@ -10,6 +12,19 @@ export type ReportFreshness = {
     originSequence: string;
     timezone: 'Africa/Lagos';
     certifiedClosing: false;
+};
+export type OverviewCounts = { received: string; checkedOut: string; finished: string; damaged: string };
+/** damaged = damaged on arrival + reported damaged later. averageFinishSeconds covers items finished in the period. */
+export type OverviewTotals = OverviewCounts & { averageFinishSeconds: number | null };
+export type OverviewReport = ReportFreshness & {
+    from: string;
+    to: string;
+    previousFrom: string;
+    previousTo: string;
+    current: OverviewTotals;
+    previous: OverviewTotals;
+    /** Every business date in the period, including days with no activity. */
+    days: (OverviewCounts & { day: string })[];
 };
 export type MovementReportRow = {
     id: string;

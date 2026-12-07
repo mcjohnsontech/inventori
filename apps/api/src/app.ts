@@ -54,6 +54,7 @@ class ApiController {
   @Post('count-results') async countResult(@Headers('authorization') auth:string|undefined,@Headers('idempotency-key') key:string|undefined,@Body() body:unknown){return this.counts.command(await this.service.actor(this.token(auth)),'CountResult',key,body);}
   @Post('count-resolutions') async countResolution(@Headers('authorization') auth:string|undefined,@Headers('idempotency-key') key:string|undefined,@Body() body:unknown){return this.counts.command(await this.service.actor(this.token(auth)),'CountResolution',key,body);}
   @Get('reports/config') async reportConfiguration(@Headers('authorization') auth:string|undefined){return this.reports.configuration(await this.service.actor(this.token(auth)));}
+  @Get('reports/overview') async overviewReport(@Headers('authorization') auth:string|undefined,@Query() query:unknown){return this.reports.overview(await this.service.actor(this.token(auth)),query);}
   @Get('reports/movements') async movementReport(@Headers('authorization') auth:string|undefined,@Query() query:unknown){return this.reports.movements(await this.service.actor(this.token(auth)),query);}
   @Get('reports/summary') async periodReport(@Headers('authorization') auth:string|undefined,@Query() query:unknown){return this.reports.summary(await this.service.actor(this.token(auth)),query);}
   @Get('reports/orders') async orderReport(@Headers('authorization') auth:string|undefined,@Query() query:unknown){return this.reports.orders(await this.service.actor(this.token(auth)),query);}

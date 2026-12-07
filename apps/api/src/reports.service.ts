@@ -1,6 +1,6 @@
 import { BadRequestException, ServiceUnavailableException } from '@nestjs/common';
 import { Prisma, type PrismaClient, type User } from '@prisma/client';
-import { reportQuerySchema, orderInvestigationSchema, type ReportQuery, type ReportFreshness, type MovementReport, type MovementReportRow, type PeriodReport, type ReportBalance, type OrderInvestigation, LIST_PAGE_SIZE } from '@dayari/contracts';
+import { reportQuerySchema, reportOverviewQuerySchema, type OverviewReport, type OverviewCounts, type OverviewTotals, orderInvestigationSchema, type ReportQuery, type ReportFreshness, type MovementReport, type MovementReportRow, type PeriodReport, type ReportBalance, type OrderInvestigation, LIST_PAGE_SIZE } from '@dayari/contracts';
 import { requireCapability } from './permissions.js';
 export class ReportsService {
     constructor(readonly db: PrismaClient, readonly originId: string) { }
@@ -20,6 +20,37 @@ export class ReportsService {
         today: string;
         from: string;
     }[]> `SELECT (current_timestamp AT TIME ZONE 'Africa/Lagos')::date::text AS today,((current_timestamp AT TIME ZONE 'Africa/Lagos')::date-29)::text AS "from"`; return { originId: this.originId, ...date, maximumBusinessDates: 366, certifiedClosingAvailable: false, recoveryExecutionEnabled: false }; }
+    /** Headline item quantities for a period and the equally long period before it. Read only. */
+    async overview(user: User, input: unknown): Promise<OverviewReport> {
+        await this.allow(user);
+        const parsed = reportOverviewQuerySchema.safeParse(input);
+        if (!parsed.success)
+            throw new BadRequestException(parsed.error.issues.map(issue => issue.message).join('. '));
+        const q: ReportQuery = { ...parsed.data, page: 1 };
+        const shift = (value: string, days: number) => new Date(Date.parse(value + 'T00:00:00Z') + days * 86400000).toISOString().slice(0, 10);
+        const length = Math.round((Date.parse(q.to + 'T00:00:00Z') - Date.parse(q.from + 'T00:00:00Z')) / 86400000) + 1;
+        const before: ReportQuery = { ...q, from: shift(q.from, -length), to: shift(q.from, -1) };
+        const ledger = Prisma.sql `FROM "StockMovement" m JOIN "StockTransaction" t ON t.id=m."transactionId" JOIN "StockLot" l ON l.id=m."lotId" JOIN "SupplierVariantSku" s ON s.id=l."skuId"`;
+        const counts = Prisma.sql `COALESCE(sum(m.quantity) FILTER(WHERE t.type='RECEIPT'),0)::text AS received,
+ COALESCE(sum(m.quantity) FILTER(WHERE t.type='ISSUE'),0)::text AS "checkedOut",
+ COALESCE(sum(m.quantity) FILTER(WHERE t.type='COMPLETE'),0)::text AS finished,
+ COALESCE(sum(m.quantity) FILTER(WHERE t.type='DAMAGE' OR (t.type='RECEIPT' AND m."toState"='D')),0)::text AS damaged`;
+        return this.db.$transaction(async (tx) => {
+            const fresh = await this.freshness(tx);
+            const totals = async (period: ReportQuery): Promise<OverviewTotals> => {
+                const [row] = await tx.$queryRaw<OverviewCounts[]>(Prisma.sql `SELECT ${counts} ${ledger} WHERE ${this.scope(q)} AND ${this.period(period)}`);
+                const [time] = await tx.$queryRaw<{
+                    seconds: number | null;
+                }[]>(Prisma.sql `SELECT avg(extract(epoch FROM t."recordedAt"-c."acceptedAt"))::float8 AS seconds ${ledger} JOIN "ProductionCompletionLine" done ON done.id=m."completionLineId" JOIN "CheckoutLine" cl ON cl.id=done."checkoutLineId" JOIN "Checkout" c ON c.id=cl."checkoutId" WHERE t.type='COMPLETE' AND ${this.scope(q)} AND ${this.period(period)}`);
+                return { ...row!, averageFinishSeconds: time!.seconds === null ? null : Math.max(0, Math.round(time!.seconds)) };
+            };
+            const current = await totals(q), previous = await totals(before);
+            const active = await tx.$queryRaw<OverviewReport['days']>(Prisma.sql `SELECT (t."recordedAt" AT TIME ZONE 'Africa/Lagos')::date::text AS day,${counts} ${ledger} WHERE ${this.scope(q)} AND ${this.period(q)} GROUP BY (t."recordedAt" AT TIME ZONE 'Africa/Lagos')::date`);
+            const byDay = new Map(active.map(row => [row.day, row]));
+            const days = Array.from({ length }, (_, index) => { const day = shift(q.from, index); return byDay.get(day) ?? { day, received: '0', checkedOut: '0', finished: '0', damaged: '0' }; });
+            return { ...fresh, from: q.from, to: q.to, previousFrom: before.from, previousTo: before.to, current, previous, days };
+        }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
+    }
     async movements(user: User, input: unknown): Promise<MovementReport> {
         await this.allow(user);
         const q = this.query(input);

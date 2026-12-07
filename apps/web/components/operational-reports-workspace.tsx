@@ -7,6 +7,7 @@ import { checkoutReasonLabels, type Catalogue, type PeriodReport, type MovementR
 import { useApiRead } from '../lib/api';
 import { formatDate, formatDateTime } from '../lib/format';
 import { ReceivedUnits } from './receiving/received-units';
+import { ReportSummary } from './reports/report-summary';
 import { SourceRecords } from './reports-workspace';
 import { UnitTrackingDrawer } from './unit-tracking-drawer';
 import { ArrowRight01Icon } from '@hugeicons/core-free-icons';
@@ -82,9 +83,11 @@ function Analysis({ catalogue, config }: {
 }
 export function ReportsWorkspace(props:{catalogue:Catalogue;onProduct:(id:string)=>void;onReceipt:(id:string)=>void;onLabels:(id:string)=>void}){
  const seeMoney=useCanSeeMoney(); // Owner decision 26 Nov 2026: Financial reports are Admin-only.
- const [mode,setMode]=useState<'analysis'|'records'|'financial'>('analysis'),[recordsVisited,setRecordsVisited]=useState(false),config=useApiRead<Config>('reports/config');
- return <Page className="space-y-6"><PageHeader title="Reports" description="" actions={<a href="#closing" className="inline-flex min-h-11 items-center gap-1.5 text-sm font-semibold text-brand underline-offset-4 hover:underline">Past end-of-day reports<Icon icon={ArrowRight01Icon} size={14} strokeWidth={2}/></a>}/><SectionTabs label="Report sections" value={mode} onChange={next=>{if(next==='records')setRecordsVisited(true);setMode(next);}} items={[{value:'analysis',label:'Stock report'},{value:'records',label:'Records'},...(seeMoney?[{value:'financial' as const,label:'Financial'}]:[])]}/>
- <div hidden={mode!=='analysis'}>{config.loading?<DetailSkeleton/>:config.error?<ErrorNotice message={config.error} onRetry={config.refresh}/>:config.data?<Analysis catalogue={props.catalogue} config={config.data}/>:null}</div>
+ const [mode,setMode]=useState<'summary'|'analysis'|'records'|'financial'>('summary'),[analysisVisited,setAnalysisVisited]=useState(false),[recordsVisited,setRecordsVisited]=useState(false),config=useApiRead<Config>('reports/config');
+ return <Page className="space-y-6"><PageHeader title="Reports" description="" actions={<a href="#closing" className="inline-flex min-h-11 items-center gap-1.5 text-sm font-semibold text-brand underline-offset-4 hover:underline">Past end-of-day reports<Icon icon={ArrowRight01Icon} size={14} strokeWidth={2}/></a>}/><SectionTabs label="Report sections" value={mode} onChange={next=>{if(next==='records')setRecordsVisited(true);if(next==='analysis')setAnalysisVisited(true);setMode(next);}} items={[{value:'summary',label:'Summary'},{value:'analysis',label:'Stock report'},{value:'records',label:'Records'},...(seeMoney?[{value:'financial' as const,label:'Financial'}]:[])]}/>
+ {mode==='summary'||mode==='analysis'?config.loading?<DetailSkeleton/>:config.error?<ErrorNotice message={config.error} onRetry={config.refresh}/>:null:null}
+ {config.data?<div hidden={mode!=='summary'}><ReportSummary catalogue={props.catalogue} today={config.data.today} from={config.data.from}/></div>:null}
+ {config.data&&analysisVisited?<div hidden={mode!=='analysis'}><Analysis catalogue={props.catalogue} config={config.data}/></div>:null}
  {mode==='financial'&&seeMoney?<FinancialReports catalogue={props.catalogue}/>:null}
  {recordsVisited?<div hidden={mode!=='records'}><SourceRecords {...props}/></div>:null}</Page>;
 }
