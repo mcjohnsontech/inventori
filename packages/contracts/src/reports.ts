@@ -26,6 +26,37 @@ export type OverviewReport = ReportFreshness & {
     /** Every business date in the period, including days with no activity. */
     days: (OverviewCounts & { day: string })[];
 };
+export type ReportPeriod = ReportFreshness & { from: string; to: string; previousFrom: string; previousTo: string };
+/** Admin only. finished and missingReasons belong to whoever checked the item out. */
+export type TeamRow = { userId: string; name: string; role: 'ADMIN' | 'MANAGER' | 'PRODUCTION'; active: boolean; deliveries: string; itemsReceived: string; checkedOut: string; finished: string; damageReported: string; missingReasons: string };
+export type TeamTotals = { peopleActive: string; checkedOut: string; finished: string; damageReported: string; missingReasons: string };
+export type TeamReport = ReportPeriod & { current: TeamTotals; previous: TeamTotals; days: { day: string; checkedOut: string; finished: string; damaged: string }[]; people: TeamRow[] };
+export type ProductionTotals = { checkedOut: string; finished: string; damaged: string; averageFinishSeconds: number | null };
+export type ProductionReport = ReportPeriod & {
+    current: ProductionTotals;
+    previous: ProductionTotals;
+    days: { day: string; checkedOut: string; finished: string; damaged: string }[];
+    /** What has become, by now, of the items checked out in the period. */
+    outcomes: { finished: string; damaged: string; stillOut: string; other: string };
+    reasons: { code: string | null; items: string }[];
+    /** Independent of the chosen dates. */
+    outNow: {
+        total: string;
+        ages: { underOneDay: string; oneToThreeDays: string; threeToSevenDays: string; overSevenDays: string };
+        longest: { unitId: string; unitCode: string; productName: string; variantName: string; holderName: string; orderReference: string | null; since: string }[];
+    };
+};
+export type QualityTotals = { received: string; arrivedDamaged: string; reportedDamaged: string; averageDecisionSeconds: number | null; counts: string; countsMatched: string };
+export type QualityGroup = { id: string; name: string; received: string; arrivedDamaged: string; reportedDamaged: string };
+export type QualityReport = ReportPeriod & {
+    current: QualityTotals;
+    previous: QualityTotals;
+    days: { day: string; arrivedDamaged: string; reportedDamaged: string }[];
+    suppliers: QualityGroup[];
+    products: QualityGroup[];
+    decisions: { outcome: string; items: string }[];
+    counts: { status: string; counts: string }[];
+};
 export type MovementReportRow = {
     id: string;
     transactionId: string;

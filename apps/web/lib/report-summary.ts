@@ -1,7 +1,9 @@
-import type { OverviewCounts, OverviewReport } from '@dayari/contracts';
+/** Ledger quantities arrive as strings; show them with thousands separators. */
+export const whole = (value: string) => BigInt(value).toLocaleString('en-GB');
 
-/** "under 1 min", "45 min", "3 h 20 min", "2 d 4 h". */
-export function duration(seconds: number) {
+/** "under 1 min", "45 min", "3 h 20 min", "2 d 4 h"; a dash when there is nothing to average. */
+export function duration(seconds: number | null) {
+  if (seconds === null) return '—';
   const minutes = Math.round(seconds / 60);
   if (minutes < 1) return 'under 1 min';
   if (minutes < 60) return `${minutes} min`;
@@ -9,6 +11,7 @@ export function duration(seconds: number) {
   if (hours < 24) return minutes % 60 ? `${hours} h ${minutes % 60} min` : `${hours} h`;
   return hours % 24 ? `${Math.floor(hours / 24)} d ${hours % 24} h` : `${Math.floor(hours / 24)} d`;
 }
+export const elapsed = (since: string, until: string) => duration(Math.max(0, (Date.parse(until) - Date.parse(since)) / 1000));
 
 /** Plain-language change; more is not always better, so it says nothing about good or bad. */
 export function change(now: string, before: string, period: string) {
@@ -19,23 +22,37 @@ export function change(now: string, before: string, period: string) {
   return `${current > previous ? '▲' : '▼'} ${percent < 1 ? 'under 1' : percent.toLocaleString('en-GB')}% vs ${period}`;
 }
 
-export function finishChange(now: number | null, before: number | null, period: string) {
-  if (now === null) return 'No items finished';
+export function finishChange(now: number | null, before: number | null, period: string, none: string) {
+  if (now === null) return none;
   if (before === null) return `None in the ${period}`;
   const gap = Math.abs(now - before);
   return gap < 60 ? `Same as the ${period}` : `${duration(gap)} ${now < before ? 'faster' : 'slower'} vs ${period}`;
 }
 
-export type ChartPoint = OverviewCounts & { day: string; end: string };
+const percentage = (part: string, total: string) => (total === '0' ? null : (Number(part) / Number(total)) * 100);
+/** One decimal place, dropped when whole: "14.3%", "20%". */
+const percent = (value: number) => `${Number(value.toFixed(1))}%`;
+export function rate(part: string, total: string) {
+  const value = percentage(part, total);
+  return value === null ? '—' : percent(value);
+}
+/** Rates are compared side by side: "4%, was 2%" is clearer than "up 100%". */
+export function rateChange(now: [string, string], before: [string, string], period: string, none: string) {
+  const current = percentage(...now), previous = percentage(...before);
+  if (current === null) return none;
+  return previous === null ? `No figure for the ${period}` : `${percent(current)}, was ${percent(previous)} in the ${period}`;
+}
+
+export type ChartPoint<K extends string> = { day: string; end: string } & Record<K, string>;
 
 /** Long periods are grouped into weeks so the lines stay readable. */
-export function chartPoints(days: OverviewReport['days']): ChartPoint[] {
+export function chartPoints<K extends string>(days: ({ day: string } & Record<K, string>)[], keys: K[]): ChartPoint<K>[] {
   if (days.length <= 92) return days.map((day) => ({ ...day, end: day.day }));
-  const points: ChartPoint[] = [];
+  const points: ChartPoint<K>[] = [];
   for (let start = 0; start < days.length; start += 7) {
     const week = days.slice(start, start + 7);
-    const sum = (key: keyof OverviewCounts) => week.reduce((total, day) => total + BigInt(day[key]), 0n).toString();
-    points.push({ day: week[0]!.day, end: week[week.length - 1]!.day, received: sum('received'), checkedOut: sum('checkedOut'), finished: sum('finished'), damaged: sum('damaged') });
+    const sums = Object.fromEntries(keys.map((key) => [key, week.reduce((total, day) => total + BigInt(day[key]), 0n).toString()])) as Record<K, string>;
+    points.push({ ...sums, day: week[0]!.day, end: week[week.length - 1]!.day });
   }
   return points;
 }

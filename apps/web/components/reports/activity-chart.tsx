@@ -1,23 +1,27 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
-import type { OverviewCounts, OverviewReport } from '@dayari/contracts';
 import { DataTable } from '../ui/data-table';
 import { Disclosure } from '../ui/disclosure';
 import { Panel } from '../ui/panel';
 import { formatDate } from '../../lib/format';
 import { chartPoints, type ChartPoint } from '../../lib/report-summary';
 
-/** Colour-blind-checked colours; the dash pattern keeps each line identifiable without colour. */
-const series: { key: keyof OverviewCounts; label: string; color: string; dash?: string }[] = [
-  { key: 'received', label: 'Received', color: '#1b7f4c' },
-  { key: 'checkedOut', label: 'Checked out', color: '#2a78d6', dash: '8 4' },
-  { key: 'finished', label: 'Finished', color: '#8e44ad', dash: '2 4' },
-  { key: 'damaged', label: 'Damaged', color: '#c98500', dash: '10 4 2 4' },
-];
+export type Series<K extends string> = { key: K; label: string; color: string; dash?: string };
+
+/**
+ * Colour-blind-checked colours; the dash pattern keeps each line identifiable
+ * without colour. A measure keeps its colour on every report.
+ */
+export const seriesStyles = {
+  green: { color: '#1b7f4c' },
+  blue: { color: '#2a78d6', dash: '8 4' },
+  purple: { color: '#8e44ad', dash: '2 4' },
+  amber: { color: '#c98500', dash: '10 4 2 4' },
+} as const;
 
 const height = 260, top = 12, bottom = 30, right = 14;
 const short = (day: string) => new Date(day).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'Africa/Lagos' });
-const label = (point: ChartPoint) => (point.day === point.end ? formatDate(point.day) : `${short(point.day)} – ${formatDate(point.end)}`);
+const label = (point: { day: string; end: string }) => (point.day === point.end ? formatDate(point.day) : `${short(point.day)} – ${formatDate(point.end)}`);
 const quantity = (value: string) => BigInt(value).toLocaleString('en-GB');
 
 /** Whole-number gridline spacing: 1, 2, 5, 10, 20, 50… */
@@ -34,7 +38,7 @@ function Key({ color, dash }: { color: string; dash?: string }) {
   );
 }
 
-export function ActivityChart({ days }: { days: OverviewReport['days'] }) {
+export function ActivityChart<K extends string>({ title = 'Activity over time', days, series }: { title?: string; days: ({ day: string } & Record<K, string>)[]; series: Series<K>[] }) {
   const box = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0), [active, setActive] = useState<number | null>(null);
   useEffect(() => {
@@ -44,7 +48,7 @@ export function ActivityChart({ days }: { days: OverviewReport['days'] }) {
   }, []);
   useEffect(() => setActive(null), [days]);
 
-  const points = chartPoints(days), last = points.length - 1;
+  const points = chartPoints<K>(days, series.map((line) => line.key)), last = points.length - 1;
   const max = Math.max(1, ...points.flatMap((item) => series.map((line) => Number(item[line.key]))));
   const step = niceStep(max), ceiling = Math.ceil(max / step) * step;
   const ticks = Array.from({ length: Math.round(ceiling / step) + 1 }, (_, index) => index * step);
@@ -57,10 +61,10 @@ export function ActivityChart({ days }: { days: OverviewReport['days'] }) {
     const at = clientX - element.getBoundingClientRect().left;
     setActive(last ? Math.min(last, Math.max(0, Math.round(((at - left) / (width - left - right)) * last))) : 0);
   };
-  const tooltipLeft = (at: number) => Math.min(Math.max(0, at > width / 2 ? at - 188 : at + 12), Math.max(0, width - 176));
+  const tooltipLeft = (at: number) => Math.min(Math.max(0, at > width / 2 ? at - 204 : at + 12), Math.max(0, width - 192));
 
   return (
-    <Panel title="Activity over time" description={points.length < days.length ? 'Items per week' : 'Items per day'}>
+    <Panel title={title} description={points.length < days.length ? 'Items per week' : 'Items per day'}>
       <ul className="mb-4 flex flex-wrap gap-x-5 gap-y-2 text-xs text-grey-2">
         {series.map((line) => <li key={line.key} className="flex items-center gap-2"><Key color={line.color} dash={line.dash} />{line.label}</li>)}
       </ul>
@@ -72,7 +76,7 @@ export function ActivityChart({ days }: { days: OverviewReport['days'] }) {
             className="block max-w-full touch-pan-y rounded-lg focus-visible:outline-2 focus-visible:outline-brand"
             role="slider"
             tabIndex={0}
-            aria-label="Activity over time"
+            aria-label={title}
             aria-valuemin={1}
             aria-valuemax={points.length}
             aria-valuenow={(active ?? last) + 1}
@@ -109,7 +113,7 @@ export function ActivityChart({ days }: { days: OverviewReport['days'] }) {
         ) : <div style={{ height }} />}
         <div
           role="status"
-          className={point ? 'pointer-events-none absolute top-2 z-10 w-44 rounded-xl border border-black/10 bg-white p-3 text-xs shadow-lg' : 'sr-only'}
+          className={point ? 'pointer-events-none absolute top-2 z-10 w-48 rounded-xl border border-black/10 bg-white p-3 text-xs shadow-lg' : 'sr-only'}
           style={point ? { left: tooltipLeft(x(active!)) } : undefined}
         >
           {point ? (
@@ -136,8 +140,8 @@ export function ActivityChart({ days }: { days: OverviewReport['days'] }) {
           rowKey={(item) => item.day}
           emptyMessage="No activity in this period."
           columns={[
-            { key: 'day', label: 'Date', mobileFullWidth: true, cell: label },
-            ...series.map((line) => ({ key: line.key, label: line.label, align: 'right' as const, cell: (item: ChartPoint) => quantity(item[line.key]) })),
+            { key: 'day', label: 'Date', mobileFullWidth: true, cell: (item: ChartPoint<K>) => label(item) },
+            ...series.map((line) => ({ key: line.key as string, label: line.label, align: 'right' as const, cell: (item: ChartPoint<K>) => quantity(item[line.key]) })),
           ]}
         />
       </Disclosure>

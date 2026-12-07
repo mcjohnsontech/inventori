@@ -4,15 +4,15 @@ import { reportQuerySchema, reportOverviewQuerySchema, type OverviewReport, type
 import { requireCapability } from './permissions.js';
 export class ReportsService {
     constructor(readonly db: PrismaClient, readonly originId: string) { }
-    private async allow(user: User) { requireCapability(user, 'OPERATIONAL_STOCK'); const [schema] = await this.db.$queryRaw<{
+    protected async allow(user: User) { requireCapability(user, 'OPERATIONAL_STOCK'); const [schema] = await this.db.$queryRaw<{
         ready: boolean;
     }[]> `SELECT to_regclass('"ProductionCompletion"') IS NOT NULL AND to_regclass('"AuthorizationRequest"') IS NOT NULL AS ready`; if (!schema?.ready)
         throw new ServiceUnavailableException('Detailed reporting requires the separately approved shop database upgrade. Existing stock, receipt and print reports remain available.'); }
     private query(input: unknown) { const parsed = reportQuerySchema.safeParse(input); if (!parsed.success)
         throw new BadRequestException(parsed.error.issues.map(issue => issue.message).join('. ')); return parsed.data; }
-    private scope(q: ReportQuery) { return Prisma.sql `l."originId"=${this.originId}::uuid ${q.productId ? Prisma.sql `AND s."productId"=${q.productId}::uuid` : Prisma.empty} ${q.sourceId ? Prisma.sql `AND l."sourceId"=${q.sourceId}::uuid` : Prisma.empty} ${q.skuId ? Prisma.sql `AND s.id=${q.skuId}::uuid` : Prisma.empty}`; }
-    private period(q: ReportQuery) { return Prisma.sql `t."originId"=${this.originId}::uuid AND t."recordedAt">=(${q.from}::date::timestamp AT TIME ZONE 'Africa/Lagos') AND t."recordedAt"<((${q.to}::date+1)::timestamp AT TIME ZONE 'Africa/Lagos')`; }
-    private async freshness(tx: Prisma.TransactionClient): Promise<ReportFreshness> { const [row] = await tx.$queryRaw<{
+    protected scope(q: ReportQuery) { return Prisma.sql `l."originId"=${this.originId}::uuid ${q.productId ? Prisma.sql `AND s."productId"=${q.productId}::uuid` : Prisma.empty} ${q.sourceId ? Prisma.sql `AND l."sourceId"=${q.sourceId}::uuid` : Prisma.empty} ${q.skuId ? Prisma.sql `AND s.id=${q.skuId}::uuid` : Prisma.empty}`; }
+    protected period(q: ReportQuery) { return Prisma.sql `t."originId"=${this.originId}::uuid AND t."recordedAt">=(${q.from}::date::timestamp AT TIME ZONE 'Africa/Lagos') AND t."recordedAt"<((${q.to}::date+1)::timestamp AT TIME ZONE 'Africa/Lagos')`; }
+    protected async freshness(tx: Prisma.TransactionClient): Promise<ReportFreshness> { const [row] = await tx.$queryRaw<{
         asOf: Date;
         originSequence: bigint;
     }[]> `SELECT statement_timestamp() AS "asOf","nextSequence" AS "originSequence" FROM "OriginNode" WHERE id=${this.originId}::uuid`; return { asOf: row!.asOf.toISOString(), originSequence: row!.originSequence.toString(), timezone: 'Africa/Lagos', certifiedClosing: false }; }

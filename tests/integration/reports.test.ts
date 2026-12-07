@@ -40,7 +40,7 @@ beforeAll(async () => {
     range = new URLSearchParams({ from: cfg.from, to: cfg.today }).toString();
 });
 afterAll(async () => { vi.useRealTimers(); await app?.close(); await db.$disconnect(); });
-it('reports are authorized operational reads and deny Production on every endpoint', async () => { for (const path of ['reports/config', 'reports/overview?' + range, 'reports/movements?' + range, 'reports/summary?' + range, 'reports/orders?orderReference=' + encodeURIComponent(order)]) {
+it('reports are authorized operational reads and deny Production on every endpoint', async () => { for (const path of ['reports/config', 'reports/overview?' + range, 'reports/production?' + range, 'reports/quality?' + range, 'reports/movements?' + range, 'reports/summary?' + range, 'reports/orders?orderReference=' + encodeURIComponent(order)]) {
     await get(path, admin).expect(200);
     await get(path, production).expect(403);
     await request(app.getHttpServer()).get('/v1/' + path).expect(401);
@@ -61,6 +61,42 @@ it('summary counts items, fills quiet days and compares with the equally long pe
     expect(next).toMatchObject({ previousFrom: report.to, previousTo: report.to, current: { received: '0', averageFinishSeconds: null }, previous: { received: '7', checkedOut: '4', finished: '1', damaged: '2' } });
     expect((await get('reports/overview?' + range + '&sourceId=' + randomUUID()).expect(200)).body.current.received).toBe('0');
     for (const query of ['from=2026-03-02&to=2026-03-01', 'from=2020-01-01&to=2026-01-01', 'from=0001-01-01&to=0001-01-02', range + '&type=ISSUE', range + '&productId=bad']) await get('reports/overview?' + query).expect(400);
+});
+it('team report is Admin-only and credits the person who checked the item out', async () => {
+    await get('reports/team?' + range, manager).expect(403); await get('reports/team?' + range, production).expect(403); await request(app.getHttpServer()).get('/v1/reports/team?' + range).expect(401);
+    const report = (await get('reports/team?' + range, admin).expect(200)).body;
+    const person = (role: string) => report.people.find((row: any) => row.role === role);
+    expect(report.people).toHaveLength(3);
+    expect(person('PRODUCTION')).toMatchObject({ deliveries: '0', checkedOut: '3', finished: '1', damageReported: '1', missingReasons: '2' });
+    expect(person('MANAGER')).toMatchObject({ deliveries: '1', itemsReceived: '7', checkedOut: '1', finished: '0', damageReported: '0', missingReasons: '0' });
+    expect(person('ADMIN')).toMatchObject({ deliveries: '0', checkedOut: '0', active: true });
+    expect(report.current).toEqual({ peopleActive: '2', checkedOut: '4', finished: '1', damageReported: '1', missingReasons: '2' });
+    expect(report.previous).toEqual({ peopleActive: '0', checkedOut: '0', finished: '0', damageReported: '0', missingReasons: '0' });
+    expect(report.days[29]).toEqual({ day: report.to, checkedOut: '4', finished: '1', damaged: '1' });
+    expect(JSON.stringify(report)).not.toMatch(/@fixture|passwordHash|authVersion/);
+});
+it('production report places every checked-out item once and lists what is out now', async () => {
+    const report = (await get('reports/production?' + range).expect(200)).body;
+    expect(report.current).toMatchObject({ checkedOut: '4', finished: '1', damaged: '1' });
+    expect(report.outcomes).toEqual({ finished: '1', damaged: '1', stillOut: '2', other: '0' });
+    expect(report.reasons).toEqual(expect.arrayContaining([{ code: null, items: '2' }, { code: 'SAMPLE', items: '1' }, { code: 'INTERNAL_USE', items: '1' }]));
+    expect(report.outNow).toMatchObject({ total: '2', ages: { underOneDay: '2', oneToThreeDays: '0', threeToSevenDays: '0', overSevenDays: '0' } });
+    expect(report.outNow.longest.map((row: any) => row.unitId)).toEqual([units[2]!.id, units[3]!.id]);
+    expect(report.outNow.longest[0]).toMatchObject({ unitCode: units[2]!.unitCode, productName: 'Report notebook', orderReference: order });
+    const past = (await get('reports/production?from=2020-01-01&to=2020-01-01').expect(200)).body;
+    expect(past).toMatchObject({ outcomes: { finished: '0', damaged: '0', stillOut: '0', other: '0' }, outNow: { total: '2' } });
+    expect((await get('reports/production?' + range + '&productId=' + randomUUID()).expect(200)).body.outNow.total).toBe('0');
+});
+it('quality report separates arrival damage from later damage by supplier and product', async () => {
+    const report = (await get('reports/quality?' + range).expect(200)).body;
+    expect(report.current).toMatchObject({ received: '7', arrivedDamaged: '1', reportedDamaged: '1', counts: '0', countsMatched: '0' });
+    expect(report.current.averageDecisionSeconds).toBeGreaterThanOrEqual(0);
+    expect(report.previous).toEqual({ received: '0', arrivedDamaged: '0', reportedDamaged: '0', averageDecisionSeconds: null, counts: '0', countsMatched: '0' });
+    expect(report.suppliers).toEqual([expect.objectContaining({ name: 'Reports ' + originId, received: '7', arrivedDamaged: '1', reportedDamaged: '1' })]);
+    expect(report.products).toEqual([expect.objectContaining({ name: 'Report notebook', received: '7', arrivedDamaged: '1', reportedDamaged: '1' })]);
+    expect(report.decisions).toEqual([{ outcome: 'DISCARDED', items: '1' }, { outcome: 'HELD', items: '1' }]);
+    expect(report.days[29]).toEqual({ day: report.to, arrivedDamaged: '1', reportedDamaged: '1' });
+    for (const path of ['production', 'quality']) for (const query of ['from=2026-03-02&to=2026-03-01', range + '&type=ISSUE', range + '&sourceId=bad']) await get(`reports/${path}?${query}`).expect(400);
 });
 it('exact reusable Order ID finds all sessions and units; case is preserved and grouping never completes others', async () => { const report = (await get('reports/orders?orderReference=' + encodeURIComponent(order)).expect(200)).body; expect(report.total).toBe(4); expect(report.sessions).toBe(2); expect(new Set(report.rows.map((row: any) => row.unitId))).toEqual(new Set(units.slice(0, 4).map(unit => unit.id))); expect(report.rows.find((row: any) => row.unitId === units[0]!.id)).toMatchObject({ state: 'C', originalReason: null, classifiedReason: 'SAMPLE', missingReasonStatus: 'RESOLVED' }); expect(report.rows.find((row: any) => row.unitId === units[2]!.id)).toMatchObject({ state: 'P', missingReasonStatus: 'PENDING' }); expect((await get('reports/orders?orderReference=' + encodeURIComponent(order.toLowerCase())).expect(200)).body.total).toBe(0); });
 it('validates filters, pagination and date bounds; foreign-origin records are excluded', async () => { for (const query of ['from=2026-02-30&to=2026-03-01', 'from=2026-03-02&to=2026-03-01', 'from=2020-01-01&to=2026-01-01', range + '&page=0', range + '&sourceId=invalid'])
@@ -93,7 +129,7 @@ it('acceptance-day uses Lagos midnight and never the backdated delivery date', a
 });
 it('report reads preserve stock, unit histories, commands, audit and outbox fingerprints', async () => { const tables = ['StockUnit', 'UnitState', 'UnitEvent', 'StockBalance', 'StockMovement', 'StockTransaction', 'AuditEvent', 'OutboxEvent', 'CommandResult', 'AuthorizationRequest', 'ProductionCompletion','DamageReview','DamageReviewLine']; const capture = async () => Promise.all(tables.map(async (table) => (await db.$queryRawUnsafe<{
     hash: string;
-}[]>(`SELECT md5(COALESCE(jsonb_agg(to_jsonb(t) ORDER BY to_jsonb(t)::text)::text,'')) hash FROM "${table}" t WHERE ${table === 'StockBalance' ? 't."lotId" IN (SELECT id FROM "StockLot" WHERE "originId"=$1::uuid)' : table === 'StockMovement' ? 't."batchId" IN (SELECT id FROM "DeliveryBatch" WHERE "originId"=$1::uuid)' : 't."originId"=$1::uuid'}`, originId))[0]!.hash)); const before = await capture(); await get('reports/overview?' + range).expect(200); await get('reports/summary?' + range).expect(200); await get('reports/movements?' + range).expect(200); await get('reports/orders?orderReference=' + encodeURIComponent(order)).expect(200); expect(await capture()).toEqual(before); });
+}[]>(`SELECT md5(COALESCE(jsonb_agg(to_jsonb(t) ORDER BY to_jsonb(t)::text)::text,'')) hash FROM "${table}" t WHERE ${table === 'StockBalance' ? 't."lotId" IN (SELECT id FROM "StockLot" WHERE "originId"=$1::uuid)' : table === 'StockMovement' ? 't."batchId" IN (SELECT id FROM "DeliveryBatch" WHERE "originId"=$1::uuid)' : 't."originId"=$1::uuid'}`, originId))[0]!.hash)); const before = await capture(); await get('reports/overview?' + range).expect(200); await get('reports/team?' + range, admin).expect(200); await get('reports/production?' + range).expect(200); await get('reports/quality?' + range).expect(200); await get('reports/summary?' + range).expect(200); await get('reports/movements?' + range).expect(200); await get('reports/orders?orderReference=' + encodeURIComponent(order)).expect(200); expect(await capture()).toEqual(before); });
 
 it('shared parent variants retain independent supplier SKUs and source-filtered period quantities',async()=>{
  const registry=await db.locationRegistry.findFirstOrThrow({where:{code:'LG'}}),original=await db.supplierVariantSku.findUniqueOrThrow({where:{id:skuId}});

@@ -1,13 +1,13 @@
 'use client';
 import { LIST_PAGE_SIZE } from '@dayari/contracts';
 import { FinancialReports } from './financial';
-import { useCanSeeMoney } from '../lib/role';
+import { useCanSeeMoney, useCanSeeTeam } from '../lib/role';
 import { useEffect, useState } from 'react';
 import { checkoutReasonLabels, type Catalogue, type PeriodReport, type MovementReport, type OrderInvestigation, type ReportBalance, type CheckoutView, type AcceptedReceipt } from '@dayari/contracts';
 import { useApiRead } from '../lib/api';
 import { formatDate, formatDateTime } from '../lib/format';
 import { ReceivedUnits } from './receiving/received-units';
-import { ReportSummary } from './reports/report-summary';
+import { PeriodReports, isPeriodTab, periodTabs, type PeriodTab } from './reports/period-reports';
 import { SourceRecords } from './reports-workspace';
 import { UnitTrackingDrawer } from './unit-tracking-drawer';
 import { ArrowRight01Icon } from '@hugeicons/core-free-icons';
@@ -82,11 +82,11 @@ function Analysis({ catalogue, config }: {
  </div>;
 }
 export function ReportsWorkspace(props:{catalogue:Catalogue;onProduct:(id:string)=>void;onReceipt:(id:string)=>void;onLabels:(id:string)=>void}){
- const seeMoney=useCanSeeMoney(); // Owner decision 26 Nov 2026: Financial reports are Admin-only.
- const [mode,setMode]=useState<'summary'|'analysis'|'records'|'financial'>('summary'),[analysisVisited,setAnalysisVisited]=useState(false),[recordsVisited,setRecordsVisited]=useState(false),config=useApiRead<Config>('reports/config');
- return <Page className="space-y-6"><PageHeader title="Reports" description="" actions={<a href="#closing" className="inline-flex min-h-11 items-center gap-1.5 text-sm font-semibold text-brand underline-offset-4 hover:underline">Past end-of-day reports<Icon icon={ArrowRight01Icon} size={14} strokeWidth={2}/></a>}/><SectionTabs label="Report sections" value={mode} onChange={next=>{if(next==='records')setRecordsVisited(true);if(next==='analysis')setAnalysisVisited(true);setMode(next);}} items={[{value:'summary',label:'Summary'},{value:'analysis',label:'Stock report'},{value:'records',label:'Records'},...(seeMoney?[{value:'financial' as const,label:'Financial'}]:[])]}/>
- {mode==='summary'||mode==='analysis'?config.loading?<DetailSkeleton/>:config.error?<ErrorNotice message={config.error} onRetry={config.refresh}/>:null:null}
- {config.data?<div hidden={mode!=='summary'}><ReportSummary catalogue={props.catalogue} today={config.data.today} from={config.data.from}/></div>:null}
+ const seeTeam=useCanSeeTeam(),seeMoney=useCanSeeMoney(); // Owner decision 26 Nov 2026: Financial reports are Admin-only.
+ const [mode,setMode]=useState<PeriodTab|'analysis'|'records'|'financial'>('summary'),[lastPeriodTab,setLastPeriodTab]=useState<PeriodTab>('summary'),[analysisVisited,setAnalysisVisited]=useState(false),[recordsVisited,setRecordsVisited]=useState(false),config=useApiRead<Config>('reports/config');
+ return <Page className="space-y-6"><PageHeader title="Reports" description="" actions={<a href="#closing" className="inline-flex min-h-11 items-center gap-1.5 text-sm font-semibold text-brand underline-offset-4 hover:underline">Past end-of-day reports<Icon icon={ArrowRight01Icon} size={14} strokeWidth={2}/></a>}/><SectionTabs label="Report sections" value={mode} onChange={next=>{if(next==='records')setRecordsVisited(true);if(next==='analysis')setAnalysisVisited(true);if(isPeriodTab(next))setLastPeriodTab(next);setMode(next);}} items={[...(Object.keys(periodTabs) as PeriodTab[]).filter(value=>value!=='team'||seeTeam).map(value=>({value,label:periodTabs[value]})),{value:'analysis',label:'Stock report'},{value:'records',label:'Records'},...(seeMoney?[{value:'financial' as const,label:'Financial'}]:[])]}/>
+ {isPeriodTab(mode)||mode==='analysis'?config.loading?<DetailSkeleton/>:config.error?<ErrorNotice message={config.error} onRetry={config.refresh}/>:null:null}
+ {config.data?<div hidden={!isPeriodTab(mode)}><PeriodReports tab={isPeriodTab(mode)?mode:lastPeriodTab} catalogue={props.catalogue} today={config.data.today} from={config.data.from}/></div>:null}
  {config.data&&analysisVisited?<div hidden={mode!=='analysis'}><Analysis catalogue={props.catalogue} config={config.data}/></div>:null}
  {mode==='financial'&&seeMoney?<FinancialReports catalogue={props.catalogue}/>:null}
  {recordsVisited?<div hidden={mode!=='records'}><SourceRecords {...props}/></div>:null}</Page>;

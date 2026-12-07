@@ -32,6 +32,11 @@ export function useCanSeeMoney(): boolean {
   return useContext(RoleContext) === 'ADMIN';
 }
 
+/** Owner decision, 7 Dec 2026: the Team report compares staff by name, so it is Admin-only. */
+export function useCanSeeTeam(): boolean {
+  return useContext(RoleContext) === 'ADMIN';
+}
+
 /** Renders its children only for roles that see money. */
 export function MoneyOnly({ children }: { children: ReactNode }) {
   return useCanSeeMoney() ? <>{children}</> : null;
