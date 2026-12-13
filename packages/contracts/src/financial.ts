@@ -19,7 +19,8 @@ export const productPriceSchema=z.object({productId:z.uuid(),amount:moneySchema,
 export const purchaseCostEntrySchema=z.object({receiptLineId:z.uuid(),amount:moneySchema,currency:z.literal('NGN'),zeroReason:z.string().trim().max(2000).default('')}).strict().refine(v=>toKobo(v.amount)!==0n||v.zeroReason.length>=10,'Explain a genuine zero-cost acquisition in at least 10 characters');
 export const missingCostsQuerySchema=z.object({page:z.coerce.number().int().min(1).max(100000).default(1)}).strict();
 export type MissingCostLine={receiptLineId:string;receiptId:string;batchCode:string;deliveredOn:string;acceptedAt:string;supplierName:string;productName:string;variantName:string;fullCode:string;receivedQuantity:string;lastCost:string|null};
-export type MissingCostsPage={total:number;page:number;pageSize:number;rows:MissingCostLine[]};
+/** total counts delivery lines; pages hold whole deliveries (pageSize deliveries each), so a delivery is never split. */
+export type MissingCostsPage={total:number;deliveries:number;page:number;pageSize:number;rows:MissingCostLine[]};
 export type PurchaseCostEntryResult={receiptLineId:string;amount:string;currency:'NGN';zeroReason:string;recordedAt:string};
 export type ProductPrices={productId:string;productPrice:{id:string;amount:string;recordedAt:string}|null;variants:{variantId:string;name:string;latestRowId:string|null;ownPrice:string|null;effectivePrice:string|null}[]};
 const date=z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(v=>v>='0001-01-01'&&!Number.isNaN(Date.parse(v))&&new Date(v).toISOString().slice(0,10)===v,'Invalid date');

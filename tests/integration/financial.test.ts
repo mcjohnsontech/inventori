@@ -73,6 +73,11 @@ describe('financial evidence and ledger valuation',()=>{
   const plain=await send('receipts',intake(undefined,2,0),randomUUID(),manager).expect(201),lineId=plain.body.lines[0].id;
   await get('financial/missing-costs',manager).expect(403);await get('financial/missing-costs',production).expect(403);
   const missing=(await get('financial/missing-costs').expect(200)).body;expect(missing.pageSize).toBe(10);
+  // Pages hold whole deliveries: every listed delivery comes with all of its uncosted lines.
+  const big=(await send('receipts',intake(undefined,1,0),randomUUID(),manager).expect(201)).body;
+  const paged=(await get('financial/missing-costs').expect(200)).body;expect(paged.deliveries).toBeGreaterThan(0);expect(new Set(paged.rows.map((r:any)=>r.receiptId)).size).toBeLessThanOrEqual(10);
+  for(const id of new Set<string>(paged.rows.map((r:any)=>r.receiptId))){const all=(await get(`receipts/${id}`).expect(200)).body.lines.filter((l:any)=>!l.purchaseCost).length;expect(paged.rows.filter((r:any)=>r.receiptId===id)).toHaveLength(all);}
+  expect(paged.rows.some((r:any)=>r.receiptId===big.id)).toBe(true);
   const row=missing.rows.find((r:any)=>r.receiptLineId===lineId);expect(row).toMatchObject({receivedQuantity:'2'});expect(row.lastCost).not.toBeNull();
   const body={receiptLineId:lineId,amount:'11.50',currency:'NGN'};
   await send('financial/purchase-costs',body,randomUUID(),manager).expect(403);

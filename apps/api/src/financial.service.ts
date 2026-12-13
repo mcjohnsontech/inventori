@@ -107,7 +107,11 @@ export class FinancialService {
   await this.ready(user,'PURCHASE_COST_WRITE');const q=parse<{page:number}>(missingCostsQuerySchema,input??{});
   return this.db.$transaction(async tx=>{
    const where=Prisma.sql`b."originId"=${this.originId}::uuid AND NOT EXISTS(SELECT 1 FROM "PurchaseCost" c WHERE c."receiptLineId"=rl.id)`;
-   const [count]=await tx.$queryRaw<{n:bigint}[]>(Prisma.sql`SELECT count(*) AS n FROM "ReceiptLine" rl JOIN "DeliveryBatch" b ON b.id=rl."batchId" WHERE ${where}`);
+   const [count]=await tx.$queryRaw<{n:bigint;d:bigint}[]>(Prisma.sql`SELECT count(*) AS n,count(DISTINCT rl."receiptId") AS d FROM "ReceiptLine" rl JOIN "DeliveryBatch" b ON b.id=rl."batchId" WHERE ${where}`);
+   // Page by delivery so each delivery's lines arrive together (13 Dec 2026: lines were split across pages).
+   const page=await tx.$queryRaw<{id:string}[]>(Prisma.sql`SELECT rl."receiptId" AS id FROM "ReceiptLine" rl JOIN "DeliveryBatch" b ON b.id=rl."batchId" WHERE ${where}
+    GROUP BY rl."receiptId",b."acceptedAt",b.id ORDER BY b."acceptedAt" DESC,b.id LIMIT ${LIST_PAGE_SIZE} OFFSET ${(q.page-1)*LIST_PAGE_SIZE}`);
+   if(!page.length)return {total:Number(count!.n),deliveries:Number(count!.d),page:q.page,pageSize:LIST_PAGE_SIZE,rows:[]};
    const rows=await tx.$queryRaw<MissingCostLine[]>(Prisma.sql`
     SELECT rl.id AS "receiptLineId",rl."receiptId",b."publicCode" AS "batchCode",to_char(b."deliveredOn",'YYYY-MM-DD') AS "deliveredOn",b."acceptedAt"::text AS "acceptedAt",
      sup.name AS "supplierName",p.name AS "productName",v.name AS "variantName",s."fullCode",rl."totalQuantity"::text AS "receivedQuantity",
@@ -116,8 +120,8 @@ export class FinancialService {
     FROM "ReceiptLine" rl JOIN "DeliveryBatch" b ON b.id=rl."batchId" JOIN "Receipt" r ON r.id=rl."receiptId"
     JOIN "SupplierVariantSku" s ON s.id=rl."skuId" JOIN "Variant" v ON v.id=s."variantId" JOIN "Product" p ON p.id=s."productId"
     JOIN "SupplierSource" src ON src.id=r."sourceId" JOIN "Supplier" sup ON sup.id=src."supplierId"
-    WHERE ${where} ORDER BY b."acceptedAt" DESC,rl."lineNumber" LIMIT ${LIST_PAGE_SIZE} OFFSET ${(q.page-1)*LIST_PAGE_SIZE}`);
-   return {total:Number(count!.n),page:q.page,pageSize:LIST_PAGE_SIZE,rows};
+    WHERE ${where} AND rl."receiptId" IN (${Prisma.join(page.map(r=>Prisma.sql`${r.id}::uuid`))}) ORDER BY b."acceptedAt" DESC,b.id,rl."lineNumber"`);
+   return {total:Number(count!.n),deliveries:Number(count!.d),page:q.page,pageSize:LIST_PAGE_SIZE,rows};
   },{isolationLevel:Prisma.TransactionIsolationLevel.RepeatableRead});
  }
  /** Current product price and each variant's own or inherited price. */

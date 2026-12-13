@@ -32,7 +32,7 @@ function MissingCostsPanel({ onSaved }: { onSaved?: () => void }) {
   }
   return (
     <section aria-label="Missing purchase costs" className="mb-6 rounded-xl border border-damaged/20 bg-damaged-tint/40">
-      <h2 className="px-4 pt-3 text-sm font-semibold text-ink">{data ? `Needing a cost · ${plural(data.total, 'product')}` : 'Needing a cost'}</h2>
+      <h2 className="px-4 pt-3 text-sm font-semibold text-ink">{data ? `Needing a cost · ${plural(data.total, 'product')} in ${plural(data.deliveries, 'delivery', 'deliveries')}` : 'Needing a cost'}</h2>
       {notice ? <div className="px-4 pt-2"><SuccessNotice message={notice} /></div> : null}
       {read.error ? <div className="px-4 pt-2"><ErrorNotice message={read.error} onRetry={read.refresh} /></div> : null}
       {deliveries.size ? (
@@ -48,7 +48,7 @@ function MissingCostsPanel({ onSaved }: { onSaved?: () => void }) {
           ))}
         </ul>
       ) : null}
-      {data && data.total > data.pageSize ? <div className="px-4 pb-2"><Pager page={page} pageCount={Math.ceil(data.total / data.pageSize)} total={data.total} onChange={setPage} /></div> : null}
+      {data && data.deliveries > data.pageSize ? <div className="px-4 pb-2"><Pager page={page} pageCount={Math.ceil(data.deliveries / data.pageSize)} total={data.deliveries} onChange={setPage} /></div> : null}
       {open ? (
         <CostsForm
           key={open.receiptId}
